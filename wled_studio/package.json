@@ -1,0 +1,23 @@
+{
+  "name": "wled-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Preset-studio voor WLED in Home Assistant",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "mock": "node test/mock-wled.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "datatables.net-dt": "^3.1.8",
+    "fastify": "^5.12.10",
+    "mqtt": "^5.18.1",
+    "multicast-dns": "^7.2.5",
+    "ws": "^8.23.4"
+  }
+}

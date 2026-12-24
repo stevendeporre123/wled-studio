@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="nl" data-version="__VERSION__">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>WLED Studio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/dataTables.css?v=__VERSION__">
+  <link rel="stylesheet" href="style.css?v=__VERSION__">
+</head>
+<body>
+  <header>
+    <h1>WLED Studio</h1>
+    <div id="chips"></div>
+    <button id="all-off">Alles uit</button>
+  </header>
+  <nav id="tabs" role="tablist">
+    <button role="tab" data-tab="presets">Presets</button>
+    <button role="tab" data-tab="devices">Toestellen</button>
+  </nav>
+  <main>
+    <div id="notice" hidden></div>
+    <section data-panel="presets">
+      <div class="bar">
+        <h2>Presets</h2>
+        <select id="filter" aria-label="Toon presets van"></select>
+        <span class="gap"></span>
+        <button id="new-playlist">Nieuwe afspeellijst</button>
+        <button class="primary" id="new-preset">Nieuwe preset</button>
+      </div>
+      <table id="t-presets" class="display"></table>
+    </section>
+    <section data-panel="devices">
+      <div class="bar"><h2>Toestellen</h2><button class="primary" id="new-device">Toestel toevoegen</button></div>
+      <table id="t-devices" class="display"></table>
+      <p class="hint" id="version"></p>
+    </section>
+  </main>
+
+  <dialog id="d-preset" class="wide"><form method="dialog"></form></dialog>
+  <dialog id="d-playlist" class="wide"><form method="dialog"></form></dialog>
+  <dialog id="d-small"><form method="dialog"></form></dialog>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="vendor/dataTables.js?v=__VERSION__"></script>
+  <script src="vendor/dataTables.dt.js?v=__VERSION__"></script>
+  <script src="app.js?v=__VERSION__"></script>
+</body>
+</html>
