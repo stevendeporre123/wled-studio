@@ -37,7 +37,9 @@ Een timer laat strips in een vaste tijd vollopen of leeglopen, bijvoorbeeld link
 - **Start** terwijl de timer loopt, begint opnieuw. Een andere timer op dezelfde strip neemt het over.
 - De timer verandert de presets niet. Daarna toont de strip weer wat ze ervoor deed. De helderheid is die van het toestel zelf.
 
-Elke timer krijgt in Home Assistant een apparaat met `button.wled_timer_<naam>_start`, `button.wled_timer_<naam>_stop`, `number.wled_timer_<naam>_duur` en sensoren voor de resterende tijd en de toestand (Stil, Loopt, Afgelopen). Zo start je hem met een fysieke knop:
+**Op je dashboard:** kies **Kaart** naast de timer, kopieer de code en plak ze in Home Assistant bij "Kaart toevoegen", "Handmatig". Je krijgt knoppen voor Start en Reset, de resterende tijd en de duur.
+
+Elke timer krijgt in Home Assistant een apparaat met `button.wled_timer_<naam>_start`, `button.wled_timer_<naam>_stop` (reset), `number.wled_timer_<naam>_duur` en sensoren voor de resterende tijd en de toestand (Stil, Loopt, Afgelopen). Zo start je hem met een fysieke knop:
 
 ```yaml
 triggers:

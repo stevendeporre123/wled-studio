@@ -114,6 +114,7 @@ details[open] summary { margin-bottom: 12px; }
 .preview-bar .hint { margin: 0 0 0 auto; font-size: 13px; }
 .clock { min-width: 84px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .progress { font-variant-numeric: tabular-nums; }
+textarea { width: 100%; resize: vertical; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); padding: 10px; font: 13px/1.5 ui-monospace, monospace; }
 .light { display: flex; align-items: center; gap: 10px; }
 .found { display: grid; gap: 6px; }
 .found:empty { display: none; }

@@ -3,6 +3,7 @@ const dgram = require('node:dgram');
 const { randomBytes } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { UserError } = require('./studio');
+const { slug } = require('./slug');
 const { timerFrame } = require('../public/timer');
 
 const TICK = 50; // ms tussen twee berekende beelden
@@ -31,6 +32,8 @@ class Timers extends EventEmitter {
     this.log = log;
     this.runs = new Map();
     this.errors = new Map();
+    // De naam in de entiteit-ID's ligt vast vanaf het aanmaken: Home Assistant hernoemt een entiteit niet mee.
+    for (const t of this.list()) t.slug ??= slug(t.name);
     this.socket = dgram.createSocket('udp4');
     this.socket.on('error', (err) => this.log.warn(`Timer: ${err.message}`));
     this.socket.unref();
@@ -61,9 +64,16 @@ class Timers extends EventEmitter {
       if (s.stop !== null && s.stop <= s.start) throw new UserError('"Tot led" moet hoger zijn dan "van led"', 400);
     }
     if (id) Object.assign(this.#get(id), timer);
-    else this.list().push({ id: (id = randomBytes(4).toString('hex')), ...timer });
+    else this.list().push({ id: (id = randomBytes(4).toString('hex')), slug: this.#freeSlug(timer.name), ...timer });
     this.#changed();
     return { id };
+  }
+
+  #freeSlug(name) {
+    const base = slug(name);
+    let free = base;
+    for (let i = 2; this.list().some((t) => t.slug === free); i++) free = `${base}_${i}`;
+    return free;
   }
 
   setSeconds(id, seconds) {

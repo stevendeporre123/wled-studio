@@ -567,6 +567,7 @@ function editTimer(timer, copy = false) {
     strips: data.devices.slice(0, 2).map((d) => ({ device: d.id, start: 0, stop: null, rev: false })),
   });
   delete model.id;
+  delete model.slug;
   if (copy) model.name = `${timer.name} kopie`.slice(0, 40);
 
   const name = h('input', { required: true, maxLength: 40, value: model.name, placeholder: 'Sprint 30 s' });
@@ -661,6 +662,68 @@ function editTimer(timer, copy = false) {
   sync();
   draw();
   if (isNew) name.select();
+}
+
+/** Kant-en-klare dashboardkaart met Start, Reset en duur. */
+function timerCard(timer) {
+  const id = (domain, key) => `${domain}.wled_timer_${timer.slug}_${key}`;
+  const action = (name, entity, extra = '') => `action: perform-action
+      perform_action: ${name}
+      target:
+        entity_id: ${entity}${extra}`;
+  const press = (entity, name, icon, color) => `  - type: tile
+    entity: ${entity}
+    name: ${name}
+    icon: ${icon}
+    color: ${color}
+    hide_state: true
+    vertical: true
+    tap_action:
+      ${action('button.press', entity)}
+    icon_tap_action:
+      ${action('button.press', entity)}`;
+  const preset = (name, value) => `      - type: button
+        name: ${name}
+        tap_action:
+          ${action('number.set_value', id('number', 'duur'), `\n      data:\n        value: ${value}`).replaceAll('\n', '\n    ')}`;
+  return `type: grid
+title: ${JSON.stringify(timer.name)}
+columns: 2
+square: false
+cards:
+  - type: tile
+    entity: ${id('sensor', 'toestand')}
+    name: Toestand
+  - type: tile
+    entity: ${id('sensor', 'resterend')}
+    name: Resterend
+${press(id('button', 'start'), 'Start', 'mdi:play', 'green')}
+${press(id('button', 'stop'), 'Reset', 'mdi:restart', 'red')}
+  - type: tile
+    entity: ${id('number', 'duur')}
+    name: Duur
+  - type: horizontal-stack
+    cards:
+${preset('30 s', 30)}
+${preset('1 min', 60)}
+`;
+}
+
+function showCard(timer) {
+  const code = h('textarea', { readOnly: true, rows: 14, value: timerCard(timer), spellcheck: false, 'aria-label': 'Code van de kaart' });
+  openForm('#d-timer', `Dashboardkaart voor "${timer.name}"`, [
+    h('p', {}, 'Een kaart met Start, Reset, de resterende tijd en de duur. Kopieer de code, bewerk je dashboard in Home Assistant, kies "Kaart toevoegen", dan "Handmatig", en plak ze daar.'),
+    code,
+  ], {
+    save: 'Kopieer code',
+    onSave: async () => {
+      code.select();
+      // Het klembord is enkel beschikbaar via https; anders werkt de oudere methode nog.
+      const ok = await navigator.clipboard?.writeText(code.value).then(() => true, () => false);
+      if (!ok && !document.execCommand('copy')) throw new Error('Kopiëren lukt niet. De code is geselecteerd: druk op Ctrl+C.');
+      toast('Code gekopieerd');
+    },
+  });
 }
 
 // ---- toestel kiezen, kopiëren en toevoegen ----
@@ -767,8 +830,8 @@ function initTables() {
     { title: 'Toestand', orderable: false, render: node(() => h('span', { className: 'progress' })) },
     { title: '', orderable: false, render: node(({ timer }) => acts(
       btn('Start', () => api('POST', `timers/${timer.id}/start`), 'primary'),
-      btn('Stop', () => api('POST', `timers/${timer.id}/stop`), 'stop'),
-      btn('Bewerk', () => editTimer(timer)), btn('Kopieer', () => editTimer(timer, true)),
+      btn('Reset', () => api('POST', `timers/${timer.id}/stop`), 'stop'),
+      btn('Kaart', () => showCard(timer)), btn('Bewerk', () => editTimer(timer)), btn('Kopieer', () => editTimer(timer, true)),
       btn('Verwijder', () => confirmDelete(`Timer "${timer.name}"`, `timers/${timer.id}`), 'danger'))) },
   ], [[1, 'asc']]);
   makeTable('devices', 'Nog geen toestellen. Kies "Toestel toevoegen".', [

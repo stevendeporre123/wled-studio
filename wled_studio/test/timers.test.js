@@ -98,6 +98,8 @@ test('tweede timer neemt de strip over; dubbele naam en toestel in gebruik worde
   assert.throws(() => timers.save({ ...base, name: 'sprint', strips: [strip(d)] }), /bestaat al/);
   const b = timers.save({ ...base, name: 'Minuut', seconds: 60, mode: 'drain', strips: [strip(d)] }).id;
   assert.throws(() => studio.removeDevice(d), /timer "Sprint"/);
+  timers.save({ ...base, name: 'Lange minuut', seconds: 60, mode: 'drain', strips: [strip(d)] }, b);
+  assert.equal(timers.list()[1].slug, 'minuut'); // hernoemen laat de entiteit-ID's ongemoeid
   timers.start(a);
   timers.start(b);
   assert.deepEqual([timers.state()[a].phase, timers.state()[b].phase], ['idle', 'run']);

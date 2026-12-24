@@ -1,13 +1,12 @@
 'use strict';
 const mqtt = require('mqtt');
 const { OFF_NAME } = require('./studio');
+const { slug } = require('./slug');
 
 const BASE = 'wled_studio';
 const DISCOVERY = 'homeassistant';
 const AVAILABILITY = `${BASE}/status`;
 
-const slug = (s) =>
-  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'naamloos';
 const deviceName = (d) => (/^wled/i.test(d.name) ? d.name : `WLED ${d.name}`);
 
 /** Unieke naam per preset: WLED zelf laat dubbele namen toe, een keuzelijst in Home Assistant niet. */
@@ -130,7 +129,7 @@ class HaMqtt {
       const entity = (domain, key, cfg) => ({
         topic: `${DISCOVERY}/${domain}/${BASE}/timer_${t.id}_${key}/config`,
         config: {
-          ...cfg, unique_id: `${BASE}_timer_${t.id}_${key}`, default_entity_id: `${domain}.wled_timer_${slug(t.name)}_${key}`,
+          ...cfg, unique_id: `${BASE}_timer_${t.id}_${key}`, default_entity_id: `${domain}.wled_timer_${t.slug}_${key}`,
           availability_topic: AVAILABILITY,
           device: { identifiers: [`${BASE}_timer_${t.id}`], name: `WLED timer ${t.name}`, manufacturer: 'WLED Studio', model: 'Timer' },
           origin: { name: 'WLED Studio', sw_version: this.version },
@@ -138,7 +137,7 @@ class HaMqtt {
       });
       return [
         entity('button', 'start', { name: 'Start', icon: 'mdi:timer-play-outline', command_topic: `${base}/start/set` }),
-        entity('button', 'stop', { name: 'Stop', icon: 'mdi:timer-stop-outline', command_topic: `${base}/stop/set` }),
+        entity('button', 'stop', { name: 'Stop en reset', icon: 'mdi:timer-stop-outline', command_topic: `${base}/stop/set` }),
         entity('number', 'duur', {
           name: 'Duur', icon: 'mdi:timer-cog-outline', min: 1, max: 3600, step: 1, mode: 'box', unit_of_measurement: 's', device_class: 'duration',
           command_topic: `${base}/seconds/set`, state_topic: `${base}/seconds`,
@@ -195,4 +194,4 @@ class HaMqtt {
   }
 }
 
-module.exports = { HaMqtt, slug, optionNames };
+module.exports = { HaMqtt, optionNames };
