@@ -17,6 +17,7 @@
   </header>
   <nav id="tabs" role="tablist">
     <button role="tab" data-tab="presets">Presets</button>
+    <button role="tab" data-tab="timers">Timers</button>
     <button role="tab" data-tab="devices">Toestellen</button>
   </nav>
   <main>
@@ -31,6 +32,11 @@
       </div>
       <table id="t-presets" class="display"></table>
     </section>
+    <section data-panel="timers">
+      <div class="bar"><h2>Timers</h2><button class="primary" id="new-timer">Nieuwe timer</button></div>
+      <p class="hint">Een timer vult of leegt de strips in een vaste tijd. Daarna tonen ze weer wat ze ervoor deden.</p>
+      <table id="t-timers" class="display"></table>
+    </section>
     <section data-panel="devices">
       <div class="bar"><h2>Toestellen</h2><button class="primary" id="new-device">Toestel toevoegen</button></div>
       <table id="t-devices" class="display"></table>
@@ -40,11 +46,13 @@
 
   <dialog id="d-preset" class="wide"><form method="dialog"></form></dialog>
   <dialog id="d-playlist" class="wide"><form method="dialog"></form></dialog>
+  <dialog id="d-timer" class="wide"><form method="dialog"></form></dialog>
   <dialog id="d-small"><form method="dialog"></form></dialog>
   <div id="toast" role="status" hidden></div>
 
   <script src="vendor/dataTables.js?v=__VERSION__"></script>
   <script src="vendor/dataTables.dt.js?v=__VERSION__"></script>
+  <script src="timer.js?v=__VERSION__"></script>
   <script src="app.js?v=__VERSION__"></script>
 </body>
 </html>

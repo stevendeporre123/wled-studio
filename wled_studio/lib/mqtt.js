@@ -17,10 +17,13 @@ function optionNames(presets) {
   return new Map(presets.map((p) => [p.id, count.get(p.name) > 1 || p.name === OFF_NAME ? `${p.name} (${p.id})` : p.name]));
 }
 
-/** Maakt presets als scenes en als keuzelijst beschikbaar in Home Assistant (MQTT discovery). */
+const PHASES = { idle: 'Stil', run: 'Loopt', end: 'Afgelopen' };
+
+/** Maakt timers bedienbaar en presets als scenes en als keuzelijst beschikbaar in Home Assistant (MQTT discovery). */
 class HaMqtt {
-  constructor(studio, options, version, log = console) {
+  constructor(studio, timers, options, version, log = console) {
     this.studio = studio;
+    this.timers = timers;
     this.version = version;
     this.log = log;
     this.connected = false;
@@ -46,8 +49,10 @@ class HaMqtt {
         this.log.warn(`MQTT-commando op ${topic} genegeerd: ${err.message}`);
       }
     });
-    studio.on('data', () => this.publishAll());
-    studio.on('state', () => this.publishState());
+    for (const source of [studio, timers]) {
+      source.on('data', () => this.publishAll());
+      source.on('state', () => this.publishState());
+    }
   }
 
   #setStatus(connected, error = this.error) {
@@ -61,7 +66,7 @@ class HaMqtt {
   #onConnect() {
     this.log.info('Verbonden met MQTT');
     this.#setStatus(true, null);
-    this.client.subscribe([`${BASE}/+/active/set`, `${BASE}/+/preset/+/set`, `${DISCOVERY}/status`, AVAILABILITY], { qos: 1 });
+    this.client.subscribe([`${BASE}/+/active/set`, `${BASE}/+/preset/+/set`, `${BASE}/timer/+/+/set`, `${DISCOVERY}/status`, AVAILABILITY], { qos: 1 });
     this.publishAll();
     this.client.publish(AVAILABILITY, 'online', { retain: true, qos: 1 });
   }
@@ -77,6 +82,11 @@ class HaMqtt {
       return;
     }
     const [, id, kind, pid] = topic.split('/');
+    if (id === 'timer') {
+      if (pid === 'start') return this.timers.start(kind);
+      if (pid === 'stop') return this.timers.stop(kind);
+      return this.timers.setSeconds(kind, Number(payload));
+    }
     if (kind === 'preset') return this.studio.activate(id, Number(pid));
     if (payload === OFF_NAME) return this.studio.setLight(id, { on: false });
     const device = this.studio.devices().find((d) => d.id === id);
@@ -114,9 +124,36 @@ class HaMqtt {
     });
   }
 
+  #timerEntities() {
+    return this.timers.list().flatMap((t) => {
+      const base = `${BASE}/timer/${t.id}`;
+      const entity = (domain, key, cfg) => ({
+        topic: `${DISCOVERY}/${domain}/${BASE}/timer_${t.id}_${key}/config`,
+        config: {
+          ...cfg, unique_id: `${BASE}_timer_${t.id}_${key}`, default_entity_id: `${domain}.wled_timer_${slug(t.name)}_${key}`,
+          availability_topic: AVAILABILITY,
+          device: { identifiers: [`${BASE}_timer_${t.id}`], name: `WLED timer ${t.name}`, manufacturer: 'WLED Studio', model: 'Timer' },
+          origin: { name: 'WLED Studio', sw_version: this.version },
+        },
+      });
+      return [
+        entity('button', 'start', { name: 'Start', icon: 'mdi:timer-play-outline', command_topic: `${base}/start/set` }),
+        entity('button', 'stop', { name: 'Stop', icon: 'mdi:timer-stop-outline', command_topic: `${base}/stop/set` }),
+        entity('number', 'duur', {
+          name: 'Duur', icon: 'mdi:timer-cog-outline', min: 1, max: 3600, step: 1, mode: 'box', unit_of_measurement: 's', device_class: 'duration',
+          command_topic: `${base}/seconds/set`, state_topic: `${base}/seconds`,
+        }),
+        entity('sensor', 'resterend', {
+          name: 'Resterend', icon: 'mdi:timer-sand', unit_of_measurement: 's', device_class: 'duration', state_topic: `${base}/remaining`,
+        }),
+        entity('sensor', 'toestand', { name: 'Toestand', icon: 'mdi:timer-outline', device_class: 'enum', options: Object.values(PHASES), state_topic: `${base}/phase` }),
+      ];
+    });
+  }
+
   publishAll() {
     if (!this.connected) return;
-    const entities = this.#entities();
+    const entities = [...this.#entities(), ...this.#timerEntities()];
     const topics = entities.map((e) => e.topic);
     const runtime = this.studio.runtime;
     // Verwijderde entiteiten telkens opnieuw wissen: Home Assistant of de broker kan bij het verwijderen offline geweest zijn.
@@ -142,6 +179,12 @@ class HaMqtt {
       const s = states[d.id];
       put(`${BASE}/${d.id}/status`, s?.online ? 'online' : 'offline');
       if (s?.online) put(`${BASE}/${d.id}/active/state`, s.on ? optionNames(d.presets).get(s.active) ?? 'None' : OFF_NAME);
+    }
+    const timers = this.timers.state();
+    for (const t of this.timers.list()) {
+      put(`${BASE}/timer/${t.id}/seconds`, String(t.seconds));
+      put(`${BASE}/timer/${t.id}/remaining`, String(timers[t.id].remaining));
+      put(`${BASE}/timer/${t.id}/phase`, PHASES[timers[t.id].phase]);
     }
   }
 

@@ -545,6 +545,124 @@ function editPlaylist(device, list, copy = false) {
   if (isNew) name.select();
 }
 
+// ---- timers ----
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const MODES = [['fill', 'Oplopend: leds komen erbij'], ['drain', 'Aflopend: leds gaan uit']];
+const COLORINGS = [['one', 'Eén kleur'], ['time', 'Verandert met de tijd'], ['place', 'Verloop over de strip']];
+const ENDINGS = [['blink', 'Hele strip knippert'], ['full', 'Hele strip blijft branden'], ['none', 'Meteen terug naar de vorige stand']];
+/** Keuzelijst met tekstwaarden. */
+const choice = (options, value, onChange, label) => {
+  const el = h('select', { onchange: () => onChange(el.value) }, options.map(([v, name]) => h('option', { value: v }, name)));
+  if (label) el.setAttribute('aria-label', label);
+  el.value = value;
+  return el;
+};
+const timerColors = (t) => ramp(t.color === 'one' ? t.from : `linear-gradient(90deg, ${t.from}, ${t.to})`);
+
+function editTimer(timer, copy = false) {
+  if (!data.devices.length) throw new Error('Voeg eerst een toestel toe');
+  const isNew = !timer || copy;
+  const model = structuredClone(timer ?? {
+    name: '', seconds: 30, mode: 'fill', color: 'time', from: '#00ff00', to: '#ff0000', smooth: false, end: 'blink', endSeconds: 5,
+    strips: data.devices.slice(0, 2).map((d) => ({ device: d.id, start: 0, stop: null, rev: false })),
+  });
+  delete model.id;
+  if (copy) model.name = `${timer.name} kopie`.slice(0, 40);
+
+  const name = h('input', { required: true, maxLength: 40, value: model.name, placeholder: 'Sprint 30 s' });
+  const seconds = h('input', { type: 'number', min: 1, max: 3600, required: true, value: model.seconds, oninput: () => { model.seconds = Number(seconds.value) || 1; } });
+  const quick = [30, 60].map((s) => h('button', { type: 'button', onclick: () => { seconds.value = model.seconds = s; } }, s === 60 ? '1 min' : `${s} s`));
+  const colorInput = (key, label) => h('label', {}, h('input', { type: 'color', value: model[key], oninput: (e) => { model[key] = e.target.value; } }), h('span', {}, label));
+  const from = colorInput('from', '');
+  const to = colorInput('to', '');
+  const endSeconds = h('input', { type: 'number', min: 1, max: 60, required: true, value: model.endSeconds, oninput: () => { model.endSeconds = Number(endSeconds.value) || 1; } });
+  const endLabel = h('label', {}, 'Hoelang (seconden)', endSeconds);
+  const sync = () => {
+    to.hidden = model.color === 'one';
+    $('span', from).textContent = { one: 'Kleur', time: 'Kleur bij de start', place: 'Kleur aan het begin' }[model.color];
+    $('span', to).textContent = model.color === 'place' ? 'Kleur aan het einde' : 'Kleur op het einde';
+    endLabel.hidden = model.end === 'none';
+  };
+
+  // ---- strips ----
+  const rows = h('div', { className: 'body', style: 'padding:0' });
+  const drawStrips = () => rows.replaceChildren(...model.strips.map((s, i) => {
+    const count = deviceById(s.device)?.info?.count;
+    const bound = (key, label, placeholder) => h('input', {
+      type: 'number', min: key === 'stop' ? 1 : 0, max: 65535, required: key === 'start', value: s[key] ?? '', placeholder, 'aria-label': label,
+      oninput: (e) => { s[key] = e.target.value === '' ? (key === 'stop' ? null : 0) : Number(e.target.value); },
+    });
+    return h('div', { className: 'srow' },
+      choice(data.devices.map((d) => [d.id, d.name]), s.device, (v) => { s.device = v; drawStrips(); }, 'Toestel'),
+      bound('start', 'Van led'), bound('stop', 'Tot led', count ? `einde (${count})` : 'einde'),
+      check('Omgekeerd', s.rev, (v) => (s.rev = v)),
+      h('button', { type: 'button', disabled: model.strips.length < 2, 'aria-label': 'Strip verwijderen', title: 'Strip verwijderen', onclick: () => { model.strips.splice(i, 1); drawStrips(); } }, '×'));
+  }));
+  const addStrip = () => {
+    if (model.strips.length >= 16) return;
+    const free = data.devices.find((d) => !model.strips.some((s) => s.device === d.id));
+    const last = model.strips.at(-1);
+    const end = last.stop ?? deviceById(last.device)?.info?.count ?? 0;
+    // Alle toestellen al in gebruik: deel de laatste strip in twee, bv. links en rechts op één controller.
+    if (!free && end - last.start > 1) {
+      const middle = Math.ceil((last.start + end) / 2);
+      model.strips.push({ ...last, start: middle });
+      last.stop = middle;
+    } else model.strips.push({ device: (free ?? data.devices[0]).id, start: 0, stop: null, rev: false });
+    drawStrips();
+  };
+
+  // ---- voorbeeld in de browser, ook zonder aangesloten strip ----
+  const canvas = h('canvas', { className: 'preview', width: 60, height: 1, role: 'img' });
+  canvas.setAttribute('aria-label', 'Voorbeeld van de timer');
+  const time = h('span', { className: 'clock' });
+  let began = performance.now();
+  let frame;
+  const draw = () => {
+    const total = model.seconds + (model.end === 'none' ? 0 : model.endSeconds);
+    let t = (performance.now() - began) / 1000;
+    if (t >= total) { began = performance.now(); t = 0; }
+    const s = model.strips[0];
+    const count = deviceById(s.device)?.info?.count ?? 60;
+    const n = Math.max(1, Math.min(1000, Math.min(s.stop ?? count, count) - s.start));
+    const colors = timerFrame(model, n, t);
+    if (canvas.width !== n) canvas.width = n;
+    const image = new ImageData(n, 1);
+    for (let i = 0; i < n; i++) image.data.set([...colors.subarray(i * 3, i * 3 + 3), 255], i * 4);
+    canvas.getContext('2d').putImageData(image, 0, 0);
+    time.textContent = t < model.seconds ? clock(Math.ceil(model.seconds - t)) : 'Afgelopen';
+    frame = requestAnimationFrame(draw);
+  };
+  const jump = (label, at) => h('button', { type: 'button', onclick: () => { began = performance.now() - at() * 1000; } }, label);
+
+  openForm('#d-timer', isNew ? 'Nieuwe timer' : `Timer "${timer.name}"`, [
+    h('div', { className: 'preview-box' }, canvas, h('div', { className: 'preview-bar' }, time,
+      jump('Begin', () => 0), jump('Halverwege', () => model.seconds / 2), jump('Einde', () => Math.max(0, model.seconds - 3)),
+      h('span', { className: 'hint' }, 'Voorbeeld van de eerste strip'))),
+    h('div', { className: 'cols' }, h('label', {}, 'Naam', name), h('label', {}, 'Duur (seconden)', h('span', { className: 'quick' }, seconds, quick))),
+    h('div', { className: 'cols' },
+      h('label', {}, 'Richting', choice(MODES, model.mode, (v) => { model.mode = v; })),
+      h('label', {}, 'Kleur', choice(COLORINGS, model.color, (v) => { model.color = v; sync(); }))),
+    h('div', { className: 'colors' }, from, to),
+    check('Vloeiend bewegen in plaats van één stap per seconde', model.smooth, (v) => (model.smooth = v)),
+    h('div', { className: 'cols' }, h('label', {}, 'Als de tijd om is', choice(ENDINGS, model.end, (v) => { model.end = v; sync(); })), endLabel),
+    h('div', { className: 'srow phead' }, ['Strip', 'Van led', 'Tot led (leeg = einde)', '', ''].map((t) => h('span', {}, t))),
+    rows,
+    h('div', {}, h('button', { type: 'button', onclick: addStrip }, 'Strip toevoegen')),
+  ], {
+    onClose: () => cancelAnimationFrame(frame),
+    onSave: async () => {
+      model.name = name.value.trim();
+      await (isNew ? api('POST', 'timers', model) : api('PUT', `timers/${timer.id}`, model));
+      toast('Timer opgeslagen');
+    },
+  });
+  drawStrips();
+  sync();
+  draw();
+  if (isNew) name.select();
+}
+
 // ---- toestel kiezen, kopiëren en toevoegen ----
 /** Vraagt op welk toestel, tenzij er maar één keuze is. */
 function chooseDevice(title, then) {
@@ -641,6 +759,18 @@ function initTables() {
         btn('Verwijder', () => confirmDelete(`"${preset.name}" op ${device.name}`, url), 'danger'));
     }) },
   ], [[2, 'asc'], [1, 'asc']]);
+  makeTable('timers', 'Nog geen timers. Maak er een met "Nieuwe timer".', [
+    { title: 'Kleuren', orderable: false, render: node(({ timer }) => timerColors(timer)) },
+    { title: 'Naam', render: text((r) => r.timer.name) },
+    { title: 'Duur', render: (d, type, { timer }) => (type === 'display' ? clock(timer.seconds) : timer.seconds) },
+    { title: 'Richting', render: text((r) => (r.timer.mode === 'fill' ? 'Oplopend' : 'Aflopend')) },
+    { title: 'Toestand', orderable: false, render: node(() => h('span', { className: 'progress' })) },
+    { title: '', orderable: false, render: node(({ timer }) => acts(
+      btn('Start', () => api('POST', `timers/${timer.id}/start`), 'primary'),
+      btn('Stop', () => api('POST', `timers/${timer.id}/stop`), 'stop'),
+      btn('Bewerk', () => editTimer(timer)), btn('Kopieer', () => editTimer(timer, true)),
+      btn('Verwijder', () => confirmDelete(`Timer "${timer.name}"`, `timers/${timer.id}`), 'danger'))) },
+  ], [[1, 'asc']]);
   makeTable('devices', 'Nog geen toestellen. Kies "Toestel toevoegen".', [
     { title: 'Naam', render: text((r) => r.device.name) },
     { title: 'Toestand', orderable: false, render: node(() => h('span', { className: 'chip' })) },
@@ -701,6 +831,20 @@ function renderState() {
   for (const d of online()) if (!libraries.has(d.id)) library(d.id).catch?.(() => {});
 }
 
+function renderTimers() {
+  tables.timers.rows().every(function () {
+    const row = this.node();
+    if (!row) return;
+    const s = data.timerState[this.data().timer.id];
+    if (!s) return;
+    const cell = $('.progress', row);
+    cell.textContent = s.error ?? { idle: 'Stil', run: `Nog ${clock(s.remaining)}`, end: 'Afgelopen' }[s.phase];
+    cell.classList.toggle('error', !!s.error);
+    row.classList.toggle('active', s.phase !== 'idle');
+    $('.stop', row).disabled = s.phase === 'idle';
+  });
+}
+
 function renderStatus() {
   const { mqtt, version } = data.status;
   const chip = (ok, label) => h('span', { className: `chip ${ok ? 'ok' : ''}` }, label);
@@ -731,6 +875,8 @@ function renderData() {
   filter.value = data.devices.some((d) => d.id === chosen) ? chosen : '';
   filter.hidden = data.devices.length < 2;
   tables.devices.clear().rows.add(data.devices.map((device) => ({ key: `d-${device.id}`, device }))).draw(false);
+  tables.timers.clear().rows.add(data.timers.map((timer) => ({ key: `t-${timer.id}`, timer }))).draw(false);
+  renderTimers();
   renderPresets();
 }
 
@@ -751,6 +897,10 @@ function connect() {
     if (msg.type === 'error') throw new Error(msg.message);
     if (msg.type === 'data') return load();
     if (!data) return;
+    if (msg.type === 'timers') {
+      data.timerState = msg.state;
+      return renderTimers();
+    }
     Object.assign(data, msg.type === 'state' ? { state: msg.state } : { status: msg.status });
     if (msg.type === 'state') renderState();
     else renderStatus();
@@ -768,6 +918,7 @@ $('#tabs').addEventListener('click', (e) => e.target.dataset.tab && showTab(e.ta
 $('#filter').onchange = renderPresets;
 $('#new-preset').onclick = run(() => chooseDevice('Nieuwe preset', (d) => editPreset(d)));
 $('#new-playlist').onclick = run(() => chooseDevice('Nieuwe afspeellijst', (d) => editPlaylist(d)));
+$('#new-timer').onclick = run(() => editTimer());
 $('#new-device').onclick = addDevice;
 $('#all-off').onclick = run(() => api('POST', 'off'));
 

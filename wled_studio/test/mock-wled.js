@@ -3,6 +3,7 @@
  * Nagebootst WLED-toestel voor tests en ontwikkeling: JSON API, WebSocket, live beeld en presets.json.
  * Los starten: npm run mock -- <poort> <naam> <leds | breedtexhoogte>
  */
+const dgram = require('node:dgram');
 const http = require('node:http');
 const { WebSocketServer } = require('ws');
 
@@ -132,6 +133,10 @@ class MockWled {
     const head = this.matrix ? [0x4c, 2, w, h] : [0x4c, 1];
     const buf = Buffer.alloc(head.length + w * h * 3);
     buf.set(head);
+    if (this.realtime) {
+      buf.set(this.realtime, head.length);
+      return buf;
+    }
     if (!this.state.on) return buf;
     const t = Date.now() / 1000;
     for (const s of this.state.seg) {
@@ -188,6 +193,10 @@ class MockWled {
       const route = routes[url.pathname];
       return route ? reply(route()) : reply({ error: 'not found' }, 404);
     });
+    this.udp = dgram.createSocket('udp4');
+    this.udp.on('message', (msg) => this.receive(msg));
+    await new Promise((r) => this.udp.bind(0, '127.0.0.1', r));
+    this.info.udpport = this.udp.address().port;
     this.wss = new WebSocketServer({ server: this.server, path: '/ws' });
     this.wss.on('connection', (ws) => {
       ws.send(JSON.stringify({ state: this.state, info: this.info }));
@@ -206,7 +215,25 @@ class MockWled {
     return this;
   }
 
+  /** Realtime via UDP, enkel het DNRGB-formaat. */
+  receive(msg) {
+    if (msg[0] !== 4 || this.ignoreRealtime) return;
+    clearTimeout(this.realtimeTimer);
+    const stop = () => {
+      this.realtime = null;
+      this.info.live = false;
+    };
+    if (msg[1] === 0) return stop();
+    this.realtime ??= Buffer.alloc(this.info.leds.count * 3);
+    msg.copy(this.realtime, msg.readUInt16BE(2) * 3, 4);
+    this.info.live = true;
+    this.realtimeTimer = setTimeout(stop, msg[1] * 1000);
+  }
+
   close() {
+    clearTimeout(this.realtimeTimer);
+    if (this.udp) this.udp.close();
+    this.udp = null;
     clearInterval(this.live);
     this.stopPlaylist();
     for (const ws of this.wss.clients) ws.terminate();

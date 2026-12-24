@@ -4,6 +4,7 @@ const path = require('node:path');
 const fastify = require('fastify');
 const { WebSocketServer } = require('ws');
 const { Studio } = require('./lib/studio');
+const { Timers } = require('./lib/timers');
 const { HaMqtt } = require('./lib/mqtt');
 const { discover } = require('./lib/discover');
 const { version } = require('./package.json');
@@ -47,6 +48,7 @@ async function findMqtt() {
 const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, properties, required });
 const int = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
 const name = { type: 'string', minLength: 1, maxLength: 60, pattern: '\\S' };
+const color = { type: 'string', pattern: '^#[0-9a-f]{6}$' };
 const entries = (items) => ({ type: 'array', minItems: 1, maxItems: 100, items });
 const wledState = { type: 'object', required: ['seg'], properties: { seg: { type: 'array', minItems: 1, maxItems: 64, items: { type: 'object' } } } };
 const schemas = {
@@ -60,10 +62,19 @@ const schemas = {
     }),
   }),
   snapshot: wledState,
+  timer: obj({
+    name, seconds: int(1, 3600), mode: { enum: ['fill', 'drain'] }, color: { enum: ['one', 'time', 'place'] }, from: color, to: color,
+    smooth: { type: 'boolean' }, end: { enum: ['blink', 'full', 'none'] }, endSeconds: int(1, 60),
+    strips: {
+      type: 'array', minItems: 1, maxItems: 16,
+      items: obj({ device: { type: 'string' }, start: int(0, 65535), stop: { type: ['integer', 'null'], minimum: 1, maximum: 65535 }, rev: { type: 'boolean' } }),
+    },
+  }),
 };
 
 async function main() {
   const studio = new Studio({ dataDir: DATA_DIR, log });
+  const timers = new Timers(studio, log);
   let ha = null;
   let mqttHint = null;
 
@@ -102,14 +113,17 @@ async function main() {
       reply.type(url.endsWith('.css') ? 'text/css' : 'text/javascript').header('cache-control', 'max-age=86400').send(body));
   }
 
-  const data = () => ({ devices: studio.devices(), state: studio.state(), status: status() });
+  const data = () => ({ devices: studio.devices(), state: studio.state(), timers: timers.list(), timerState: timers.state(), status: status() });
   const done = (fn) => async (req) => {
     await fn(req);
     return { ok: true };
   };
   app.get('/api/data', data);
   app.post('/api/discover', async () => studio.applyDiscovery(await discover()));
-  app.post('/api/off', done(() => studio.allOff()));
+  app.post('/api/off', done(() => {
+    timers.stopAll();
+    return studio.allOff();
+  }));
 
   app.post('/api/devices', { schema: { body: schemas.device } }, (req) => studio.addDevice(req.body.host));
   app.delete('/api/devices/:id', done((req) => studio.removeDevice(req.params.id)));
@@ -125,6 +139,12 @@ async function main() {
   }
   app.post('/api/devices/:id/presets/:pid/activate', done((req) => studio.activate(req.params.id, Number(req.params.pid))));
   app.delete('/api/devices/:id/presets/:pid', done((req) => studio.deletePreset(req.params.id, Number(req.params.pid))));
+
+  app.post('/api/timers', { schema: { body: schemas.timer } }, (req) => timers.save(req.body));
+  app.put('/api/timers/:id', { schema: { body: schemas.timer } }, (req) => timers.save(req.body, req.params.id));
+  app.delete('/api/timers/:id', done((req) => timers.remove(req.params.id)));
+  app.post('/api/timers/:id/start', done((req) => timers.start(req.params.id)));
+  app.post('/api/timers/:id/stop', done((req) => timers.stop(req.params.id)));
 
   // ---- live updates ----
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
@@ -171,6 +191,8 @@ async function main() {
     }, 60);
   });
   studio.on('data', () => broadcast({ type: 'data' }));
+  timers.on('data', () => broadcast({ type: 'data' }));
+  timers.on('state', () => broadcast({ type: 'timers', state: timers.state() }));
   const pushStatus = () => broadcast({ type: 'status', status: status() });
 
   studio.start();
@@ -183,7 +205,7 @@ async function main() {
     try {
       const options = await findMqtt();
       if (options) {
-        ha = new HaMqtt(studio, options, version, log);
+        ha = new HaMqtt(studio, timers, options, version, log);
         ha.onStatus = pushStatus;
         return;
       }
@@ -201,6 +223,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     setTimeout(() => process.exit(1), 5000).unref();
+    timers.stopAll();
     studio.stop();
     for (const ws of [...wss.clients, ...viewers.clients]) ws.terminate();
     await ha?.stop();
