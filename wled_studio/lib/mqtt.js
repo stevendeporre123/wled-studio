@@ -83,6 +83,7 @@ class HaMqtt {
     }
     const [, id, kind, pid] = topic.split('/');
     if (id === 'timer') return this.exercises.command(kind, pid, payload);
+    if (kind === 'preset' && pid === 'save') return this.studio.putPreset(id, JSON.parse(payload));
     if (kind === 'preset') return this.studio.activate(id, Number(pid));
     if (payload === OFF_NAME) return this.studio.setLight(id, { on: false });
     const device = this.studio.devices().find((d) => d.id === id);

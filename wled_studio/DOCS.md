@@ -24,6 +24,20 @@ Zet je "Live op de strip" uit, dan toont de strip de preset toch heel even bij h
 
 "WLED-commando" in de lijst is een preset met een API-opdracht. Die kun je hier activeren en verwijderen, maar enkel in WLED zelf bewerken.
 
+### Bewaren vanuit Home Assistant
+
+Stuur met de actie `mqtt.publish` een bericht naar `wled_studio/<mac>/preset/save/set`, met het MAC-adres van het toestel in kleine letters en zonder dubbele punten. De `state` heeft de vorm van de [JSON API van WLED](https://kno.wled.ge/interfaces/json-api/). Bestaat de naam al, dan wordt die preset vervangen.
+
+```yaml
+action: mqtt.publish
+data:
+  topic: wled_studio/a1b2c3d4e5f6/preset/save/set
+  payload: >-
+    {"name": "Blauw", "state": {"on": true, "bri": 255, "seg": [{"id": 0, "fx": 0, "col": [[0, 0, 255]]}]}}
+```
+
+Met `"show": true` toont de strip de preset meteen, met `"ib": false` blijft de helderheid erbuiten en met `"sb": true` gaat de segmentindeling mee.
+
 ## Afspeellijsten
 
 Een afspeellijst toont presets van één toestel na elkaar. Een duur van 0 seconden laat een stap staan. Een preset die in een afspeellijst zit, kun je pas verwijderen als je hem daaruit haalt.

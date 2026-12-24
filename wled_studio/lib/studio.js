@@ -255,6 +255,14 @@ class Studio extends EventEmitter {
     });
   }
 
+  /** Bewaart een preset op naam, bv. vanuit Home Assistant: bestaat de naam al, dan wordt die preset vervangen. */
+  async putPreset(id, { name, state, ib = true, sb = false, show = false }) {
+    if (typeof name !== 'string') throw new UserError('Geef een naam', 400);
+    const same = (await this.#conn(id).loadPresets()).find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+    if (same && same.type !== 'preset') throw new UserError(`"${same.name}" bestaat al en is geen gewone preset`);
+    return this.savePreset(id, { name, state, ib: !!ib, sb: !!sb, show: !!show }, same?.id);
+  }
+
   savePlaylist(id, { name, playlist, show }, pid) {
     return this.#store(id, pid, {
       name, show,

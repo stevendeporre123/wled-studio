@@ -101,6 +101,19 @@ test('uit laat een preset zonder helderheid de strip weer aanzetten', async (t) 
   await until(() => mock.state.on && mock.state.ps === 1);
 });
 
+test('een preset op naam bewaren vervangt de vorige en laat de strip met rust', async (t) => {
+  const { mock, studio, id } = await setup(t);
+  const state = (r) => ({ on: true, bri: 200, seg: [{ id: 0, on: true, fx: 0, col: [[r, 0, 0]] }] });
+  const before = structuredClone(mock.state.seg[0].col);
+  assert.deepEqual(await studio.putPreset(id, { name: 'Club', state: state(10) }), { id: 1 });
+  assert.deepEqual(await studio.putPreset(id, { name: 'club', state: state(20) }), { id: 1 });
+  const { presets } = studio.devices()[0];
+  assert.equal(presets.length, 1);
+  assert.equal(presets[0].state.seg[0].col[0][0], 20);
+  assert.deepEqual(mock.state.seg[0].col, before);
+  await assert.rejects(studio.putPreset(id, { state: state(1) }), /naam/);
+});
+
 test('presets blijven gekend als het toestel wegvalt, ook na een herstart', async (t) => {
   const { mock, dir, studio, id } = await setup(t);
   await studio.savePreset(id, input('Welkom', look(mock.state, 4)));

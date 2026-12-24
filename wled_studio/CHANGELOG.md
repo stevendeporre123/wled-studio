@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 0.5.0
+
+- Een preset bewaren kan nu ook vanuit Home Assistant, met een MQTT-bericht.
+
 ## 0.4.1
 
 - Een onvolledig antwoord van een druk WLED-toestel wordt opnieuw gelezen in plaats van een fout te geven.
