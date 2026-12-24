@@ -39,7 +39,9 @@ Een oefening neemt strips tijdelijk over, bijvoorbeeld links en rechts van een l
 | Reactie | Licht kort op bij een gebeurtenis | `button.wled_reactie_<naam>_reageer` |
 | Hartslagzones | Toont zone 1 tot 5, vanaf 50, 60, 70, 80 en 90 % van de maximale hartslag | `number.wled_hartslag_<naam>_hartslag` |
 | Aan/uit-oefening | Een willekeurige strip gaat aan tot haar knop ingedrukt wordt | `button.wled_aanuit_<naam>_knop_1`, `_knop_2` enzovoort, of `_tik` voor de strip die nu aan is |
+| Pacer (shuttle run) | Een lichtpunt loopt heen en weer op een vast of stijgend tempo | `number.wled_pacer_<naam>_tempo` |
 
+- **Pacer:** meet de lengte van de baan die de strip beslaat en vul ze in, want daaruit volgt de snelheid van het lichtpunt. Na drie seconden aftellen vertrekt het. Het uiteinde licht op bij elk keerpunt, en het tempo stijgt enkel daar. Druk op Stop als de trainee niet meer kan volgen: het niveau, het aantal banen en de afstand blijven staan tot de volgende start. Op een korte baan kost keren veel tijd, dus begin met een laag tempo.
 - **Dashboard:** kies **Kaart** naast de oefening, kopieer de code en plak ze in Home Assistant bij "Kaart toevoegen", "Handmatig".
 - **Strips:** voeg er een toe per kant. Hangen beide kanten aan één controller, verdeel ze dan met "van led" en "tot led". "Omgekeerd" laat een strip aan de andere kant beginnen. Bij een aan/uit-oefening is elke strip een doel met een eigen knop.
 - **Tegelijk:** oefeningen op andere leds lopen naast elkaar. Start je er een op leds die al in gebruik zijn, dan neemt die het over. Een reactie komt bovenop wat er loopt. Loopt er niets, dan is de rest van dat toestel even donker tijdens de reactie.

@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 0.4.0
+
+- Nieuwe oefening: pacer (shuttle run). Een lichtpunt loopt heen en weer op een ingesteld tempo, dat per niveau kan stijgen zoals bij een beeptest.
+- Vloeiender beeld bij snelle bewegingen.
+
 ## 0.3.0
 
 - Timers heten nu **Oefeningen**, met vier nieuwe soorten: teller, reactie op een gebeurtenis, hartslagzones en aan/uit-oefening met reactietijd.

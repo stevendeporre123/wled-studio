@@ -4,10 +4,12 @@ const { randomBytes } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { UserError } = require('./studio');
 const { slug } = require('./slug');
-const { DEFAULTS, exerciseFrame, reactLevels, zoneOf, parseColor } = require('../public/exercise');
+const { DEFAULTS, exerciseFrame, reactLevels, zoneOf, newPacer, movePacer, parseColor } = require('../public/exercise');
 
-const TICK = 50; // ms tussen twee berekende beelden
+const TICK = 25; // ms tussen twee berekende beelden
 const REPEAT = 250; // een ongewijzigd beeld toch herhalen: UDP-pakketten kunnen verloren gaan
+/** Kortste tijd (ms) tussen twee beelden: een lange strip heeft zelf ongeveer 0,03 ms per led nodig om te verversen. */
+const spacing = (leds) => Math.max(20, 5 + leds * 0.035);
 const HOLD = 2; // seconden waarna WLED zelf naar de vorige stand terugkeert als de app wegvalt
 const LEDS_PER_PACKET = 489;
 
@@ -27,8 +29,14 @@ const wholeNumber = (value, min, max, what) => {
   return value;
 };
 
+const tenth = (value, min, max, what) => {
+  value = Math.round(Number(value) * 10) / 10;
+  if (!(value >= min && value <= max)) throw new UserError(`${what} moet tussen ${min} en ${max} liggen`, 400);
+  return value;
+};
+
 /**
- * Oefeningen (timer, teller, reactie, hartslag, aan/uit) tekenen rechtstreeks op de leds via de realtime-modus van WLED.
+ * Oefeningen (timer, teller, reactie, hartslag, aan/uit, pacer) tekenen rechtstreeks op de leds via de realtime-modus van WLED.
  * De stand van het toestel zelf verandert niet, dus daarna toont het vanzelf weer wat het ervoor deed.
  * Events: 'data' (oefeningen gewijzigd) en 'state' (verloop gewijzigd).
  */
@@ -40,7 +48,7 @@ class Exercises extends EventEmitter {
     this.runs = new Map();
     this.errors = new Map();
     this.bpm = new Map();
-    this.results = new Map(); // laatste reactietijden per aan/uit-oefening
+    this.results = new Map(); // laatste resultaat van een aan/uit-oefening of pacer; blijft staan tot de volgende start
     this.last = new Map(); // laatst gestuurde beeld per toestel
     // De naam in de entiteit-ID's ligt vast vanaf het aanmaken: Home Assistant hernoemt een entiteit niet mee.
     studio.config.data.timers = this.list().map((ex) => ({ ...DEFAULTS, ...ex, slug: ex.slug ?? slug(ex.name) }));
@@ -109,6 +117,7 @@ class Exercises extends EventEmitter {
       ...(kind === 'timer' && { seconds: () => this.setSeconds(id, value) }),
       ...(['counter', 'tap'].includes(kind) && { goal: () => this.#set(id, 'goal', wholeNumber(value, 1, 1000, 'Het aantal')) }),
       ...(kind === 'counter' && { count: () => this.count(id) }),
+      ...(kind === 'pacer' && { speed: () => this.setSpeed(id, value) }),
       ...(kind === 'react' && { trigger: () => this.start(id) }),
       ...(kind === 'heart' && { bpm: () => this.setBpm(id, value) }),
       ...(kind === 'tap' && { hit: () => this.hit(id, value === undefined || value === 'PRESS' ? null : wholeNumber(value, 1, 16, 'Het nummer')) }),
@@ -124,6 +133,11 @@ class Exercises extends EventEmitter {
 
   setSeconds(id, value) {
     this.#set(id, 'seconds', wholeNumber(value, 1, 3600, 'De duur'));
+  }
+
+  /** Starttempo van de pacer in km/u, op 0,1 nauwkeurig. */
+  setSpeed(id, value) {
+    this.#set(id, 'speed', tenth(value, 1, 25, 'Het tempo'));
   }
 
   setBpm(id, value) {
@@ -170,6 +184,7 @@ class Exercises extends EventEmitter {
       return [ex.id, {
         phase: run?.phase ?? 'idle', remaining: run?.remaining ?? 0, count: run?.count ?? 0, error: this.errors.get(ex.id) ?? null,
         ...(ex.kind === 'heart' && { bpm, zone: zoneOf(bpm, ex.maxHr) }),
+        ...(ex.kind === 'pacer' && this.#pacerResult(ex)),
         ...(ex.kind === 'tap' && {
           target: run?.target ?? null,
           reaction: times.length ? times.at(-1) : null,
@@ -177,6 +192,11 @@ class Exercises extends EventEmitter {
         }),
       }];
     }));
+  }
+
+  #pacerResult({ id, speed, meters }) {
+    const p = this.results.get(id)?.pacer;
+    return { count: p?.lane ?? 0, level: p?.level ?? 0, speed: p?.speed ?? speed, distance: Math.round((p?.lane ?? 0) * (this.results.get(id)?.meters ?? meters)) };
   }
 
   // ---- verloop ----
@@ -202,6 +222,10 @@ class Exercises extends EventEmitter {
     if (ex.kind === 'tap') {
       run.nextAt = now;
       this.results.set(id, { times: [] });
+    }
+    if (ex.kind === 'pacer') {
+      run.pacer = newPacer(ex);
+      this.results.set(id, { pacer: run.pacer, meters: ex.meters });
     }
     // Opnieuw starten begint van voren af aan. Een andere oefening op dezelfde leds maakt plaats; een reactie komt er gewoon bovenop.
     this.runs.delete(id);
@@ -249,6 +273,13 @@ class Exercises extends EventEmitter {
       run.beat += ((now - run.at) / 60000) * (this.bpm.get(run.id) ?? 0);
       run.at = now;
     }
+    if (ex.kind === 'pacer') {
+      const { lane } = run.pacer;
+      movePacer(ex, run.pacer, (now - run.at) / 1000);
+      run.at = now;
+      if (ex.lanes && run.pacer.lane >= ex.lanes) this.#finish(run);
+      return run.pacer.lane !== lane;
+    }
     if (ex.kind === 'tap' && run.target === null && now >= run.nextAt) {
       const choices = [...new Set(run.ranges.map((r) => r.index))].filter((i, _, all) => all.length === 1 || i !== run.previous);
       run.target = run.previous = choices[Math.floor(Math.random() * choices.length)];
@@ -266,7 +297,7 @@ class Exercises extends EventEmitter {
     const frames = new Map();
     for (const run of layers) {
       const { ex, phase } = run;
-      const s = { phase, t: (now - (phase === 'end' ? run.endedAt : run.began)) / 1000, count: run.count, bpm: this.bpm.get(run.id) ?? 0, beat: run.beat, target: run.target };
+      const s = { phase, t: (now - (phase === 'end' ? run.endedAt : run.began)) / 1000, count: run.count, bpm: this.bpm.get(run.id) ?? 0, beat: run.beat, target: run.target, pacer: run.pacer };
       if (phase === 'end' && ex.end === 'none') continue;
       for (const { conn, start, stop, strip, index } of run.ranges) {
         if (!frames.has(conn)) frames.set(conn, new Uint8Array(conn.info.leds.count * 3));
@@ -286,6 +317,7 @@ class Exercises extends EventEmitter {
     }
     for (const [conn, frame] of frames) {
       const last = this.last.get(conn);
+      if (last && now - last.at < spacing(conn.info.leds.count)) continue; // volgt bij een volgende tik
       if (last && now - last.at < REPEAT && Buffer.compare(last.frame, frame) === 0) continue;
       this.last.set(conn, { frame, at: now });
       for (const p of packets(frame)) this.#send(conn, p);

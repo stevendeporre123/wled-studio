@@ -144,6 +144,12 @@ class HaMqtt {
         counter: () => [button('tel', 'Tel', 'mdi:plus-one', 'count'), number('doel', 'Doel', 'mdi:flag-checkered', 'goal', 1, 1000), sensor('stand', 'Stand', 'mdi:counter', 'count')],
         heart: () => [
           number('hartslag', 'Hartslag', 'mdi:heart-pulse', 'bpm', 0, 250, { unit_of_measurement: 'bpm' }), sensor('zone', 'Zone', 'mdi:heart-flash', 'zone')],
+        pacer: () => [
+          number('tempo', 'Starttempo', 'mdi:speedometer', 'speed', 1, 25, { step: 0.1, unit_of_measurement: 'km/h' }),
+          sensor('snelheid', 'Snelheid nu', 'mdi:run-fast', 'current', { unit_of_measurement: 'km/h', suggested_display_precision: 1 }),
+          sensor('niveau', 'Niveau', 'mdi:stairs-up', 'level'), sensor('banen', 'Banen', 'mdi:swap-horizontal', 'count'),
+          sensor('afstand', 'Afstand', 'mdi:map-marker-distance', 'distance', { unit_of_measurement: 'm', device_class: 'distance' }),
+        ],
         tap: () => [
           button('tik', 'Tik', 'mdi:gesture-tap', 'hit'),
           ...ex.strips.map((_, i) => entity('button', `knop_${i + 1}`, { name: `Knop ${i + 1}`, icon: 'mdi:gesture-tap-button', command_topic: `${base}/hit/set`, payload_press: String(i + 1) })),
@@ -193,6 +199,7 @@ class HaMqtt {
       const p = progress[ex.id];
       const values = {
         timer: { seconds: ex.seconds, remaining: p.remaining }, counter: { goal: ex.goal, count: p.count }, react: {}, heart: { bpm: p.bpm, zone: p.zone },
+        pacer: { speed: ex.speed, current: p.speed?.toFixed(1), level: p.level, count: p.count, distance: p.distance },
         tap: { goal: ex.goal, count: p.count, reaction: p.reaction?.toFixed(3) ?? 'None', average: p.average?.toFixed(3) ?? 'None' },
       }[ex.kind];
       if (ex.kind !== 'react') values.phase = PHASES[p.phase];

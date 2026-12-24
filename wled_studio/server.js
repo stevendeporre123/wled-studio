@@ -48,6 +48,7 @@ async function findMqtt() {
 // ---- invoervalidatie ----
 const obj = (properties, required = Object.keys(properties)) => ({ type: 'object', additionalProperties: false, properties, required });
 const int = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
+const num = (minimum, maximum) => ({ type: 'number', minimum, maximum });
 const name = { type: 'string', minLength: 1, maxLength: 60, pattern: '\\S' };
 const color = { type: 'string', pattern: '^#[0-9a-f]{6}$' };
 const entries = (items) => ({ type: 'array', minItems: 1, maxItems: 100, items });
@@ -68,6 +69,7 @@ const schemas = {
     color: { enum: ['one', 'time', 'place'] }, from: color, to: color, smooth: { type: 'boolean' },
     end: { enum: ['blink', 'full', 'party', 'none'] }, endSeconds: int(1, 60),
     effect: { enum: ['flash', 'wave', 'burst'] }, maxHr: int(100, 230), heart: { enum: ['bar', 'whole'] }, pulse: { type: 'boolean' }, pause: int(0, 30),
+    meters: num(1, 200), speed: num(1, 25), stepSpeed: num(0, 5), stepSeconds: int(5, 600), lanes: int(0, 1000),
     strips: {
       type: 'array', minItems: 1, maxItems: 16,
       items: obj({ device: { type: 'string' }, start: int(0, 65535), stop: { type: ['integer', 'null'], minimum: 1, maximum: 65535 }, rev: { type: 'boolean' } }),

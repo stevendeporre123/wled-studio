@@ -557,11 +557,13 @@ const EXPLAIN = {
   counter: 'Elke tel brengt de strip een stap verder, bijvoorbeeld met een touchschakelaar. De eerste tel start de teller vanzelf.',
   react: 'De strip licht kort op bij een gebeurtenis, bijvoorbeeld van een druksensor. Dat kan ook bovenop een andere oefening.',
   heart: 'De strip toont in welke zone de hartslag zit. De hartslag komt uit een sensor in Home Assistant.',
+  pacer: 'Een lichtpunt loopt heen en weer op een vast tempo. De trainee houdt het bij en keert aan elk uiteinde. Het tempo kan per niveau stijgen, zoals bij een beeptest.',
   tap: 'Een willekeurige strip gaat aan. Ze dooft als de bijhorende knop ingedrukt wordt, en dan volgt de volgende. De app meet de reactietijd.',
 };
 /** Begininstellingen die bij een soort passen. */
 const START = {
   timer: {}, counter: { goal: 20, end: 'party', from: '#ff0000', to: '#00ff00' }, react: { seconds: 1, from: '#ffffff' }, heart: { end: 'none' }, tap: { goal: 10, end: 'party', from: '#0050ff' },
+  pacer: { end: 'party', from: '#00ff00' },
 };
 /** Keuzelijst met tekstwaarden. */
 const choice = (options, value, onChange, label) => {
@@ -570,15 +572,17 @@ const choice = (options, value, onChange, label) => {
   el.value = value;
   return el;
 };
+const lanes = (n) => `${n} ${n === 1 ? 'baan' : 'banen'}`;
 const exerciseColors = (ex) => {
   if (ex.kind === 'heart') return ramp(`linear-gradient(90deg, ${ZONES.slice(1).join(', ')})`);
-  return ramp(ex.color === 'one' || ['tap', 'react'].includes(ex.kind) ? ex.from : `linear-gradient(90deg, ${ex.from}, ${ex.to})`);
+  return ramp(ex.color === 'one' || ['tap', 'react', 'pacer'].includes(ex.kind) ? ex.from : `linear-gradient(90deg, ${ex.from}, ${ex.to})`);
 };
 const summary = (ex) => ({
   timer: () => `${clock(ex.seconds)}, ${ex.mode === 'fill' ? 'oplopend' : 'aflopend'}`,
   counter: () => `Tot ${ex.goal}, ${ex.mode === 'fill' ? 'oplopend' : 'aflopend'}`,
   react: () => EFFECTS.find(([v]) => v === ex.effect)[1],
   heart: () => `Maximaal ${ex.maxHr} bpm`,
+  pacer: () => `${ex.speed} km/u${ex.stepSpeed ? `, +${ex.stepSpeed} per ${ex.stepSeconds} s` : ''}`.replaceAll('.', ','),
   tap: () => `${ex.goal} rondes, ${ex.strips.length} ${ex.strips.length === 1 ? 'strip' : 'strips'}`,
 })[ex.kind]();
 
@@ -605,14 +609,14 @@ function editExercise(ex, { copy = false, kind = ex?.kind } = {}) {
 
   // ---- velden; elk veld toont enkel bij de soorten waarvoor het geldt ----
   const only = (kinds, el) => (kinds.split(' ').includes(kind) ? el : null);
-  const number = (key, label, min, max, quick = []) => {
-    const input = h('input', { type: 'number', min, max, required: true, value: model[key], oninput: () => { if (input.checkValidity()) model[key] = Number(input.value); } });
+  const number = (key, label, min, max, quick = [], step = 1) => {
+    const input = h('input', { type: 'number', min, max, step, required: true, value: model[key], oninput: () => { if (input.checkValidity()) model[key] = Number(input.value); } });
     return h('label', {}, label, h('span', { className: 'quick' }, input,
       quick.map(([value, text]) => h('button', { type: 'button', onclick: () => { input.value = model[key] = value; } }, text))));
   };
   const pick = (key, label, options) => h('label', {}, label, choice(options, model[key], (v) => { model[key] = v; sync(); }));
   const colorInput = (key) => h('label', {}, h('input', { type: 'color', value: model[key], oninput: (e) => { model[key] = e.target.value; } }), h('span', {}));
-  const name = h('input', { required: true, maxLength: 40, value: model.name, placeholder: { timer: 'Sprint', counter: 'Squats', react: 'Druksensor links', heart: 'Hartslag', tap: 'Reactietest' }[kind] });
+  const name = h('input', { required: true, maxLength: 40, value: model.name, placeholder: { timer: 'Sprint', counter: 'Squats', react: 'Druksensor links', heart: 'Hartslag', tap: 'Reactietest', pacer: 'Shuttle run' }[kind] });
   const from = colorInput('from');
   const to = colorInput('to');
   const endSeconds = number('endSeconds', 'Hoelang (seconden)', 1, 60);
@@ -663,6 +667,7 @@ function editExercise(ex, { copy = false, kind = ex?.kind } = {}) {
   let frame;
   let beat = 0;
   let previous = began;
+  let pacer = newPacer(model);
   /** Speelt de oefening na en geeft de stand op tijdstip t, of null als ze gedaan is. */
   const simulate = (t, dt) => {
     const ending = (after) => (model.end !== 'none' && after < model.endSeconds ? { phase: 'end', t: after, text: 'Afgelopen' } : null);
@@ -676,6 +681,15 @@ function editExercise(ex, { copy = false, kind = ex?.kind } = {}) {
       const bpm = Math.round(model.maxHr * (0.45 + t / 40));
       beat += (dt * bpm) / 60;
       return t < 22 ? { phase: 'run', t, bpm, beat, text: `${bpm} bpm, zone ${zoneOf(bpm, model.maxHr)}` } : null;
+    }
+    if (kind === 'pacer') {
+      if (!t) pacer = newPacer(model);
+      movePacer(model, pacer, dt);
+      if (model.lanes && pacer.lane >= model.lanes) {
+        pacer.done ??= t;
+        return ending(t - pacer.done);
+      }
+      return { phase: 'run', t, pacer, text: pacer.wait > 0 ? `Start over ${Math.ceil(pacer.wait)}` : `Baan ${pacer.lane + 1}, ${pacer.speed.toFixed(1).replace('.', ',')} km/u` };
     }
     const round = Math.floor(t);
     if (round >= Math.min(8, model.goal)) return ending(t - Math.min(8, model.goal));
@@ -712,6 +726,7 @@ function editExercise(ex, { copy = false, kind = ex?.kind } = {}) {
     h('div', { className: 'cols' }, h('label', {}, 'Naam', name),
       only('timer', number('seconds', 'Duur (seconden)', 1, 3600, [[30, '30 s'], [60, '1 min']])),
       only('counter', number('goal', 'Aantal tellen tot het doel', 1, 1000)),
+      only('pacer', number('meters', 'Lengte van de baan (meter)', 1, 200, [], 0.1)),
       only('tap', number('goal', 'Aantal rondes', 1, 1000)),
       only('react', number('seconds', 'Duur van het effect (seconden)', 1, 60)),
       only('heart', number('maxHr', 'Maximale hartslag', 100, 230))),
@@ -719,12 +734,15 @@ function editExercise(ex, { copy = false, kind = ex?.kind } = {}) {
       only('timer counter', pick('mode', 'Richting', MODES)), only('timer counter', pick('color', 'Kleur', COLORINGS)),
       only('react', pick('effect', 'Effect', EFFECTS)), only('heart', pick('heart', 'Weergave', HEARTS)),
       only('tap', number('pause', 'Pauze tussen twee strips (seconden)', 0, 30))),
+    only('pacer', h('div', { className: 'cols' },
+      number('speed', 'Starttempo (km/u)', 1, 25, [], 0.1), number('stepSpeed', 'Sneller per niveau (km/u, 0 = vast tempo)', 0, 5, [], 0.1),
+      number('stepSeconds', 'Duur van een niveau (seconden)', 5, 600), number('lanes', 'Aantal banen (0 = tot je stopt)', 0, 1000))),
     kind === 'heart'
       ? h('div', { className: 'zones' }, ZONES.slice(1).map((c, i) => h('span', {}, h('i', { style: `background:${c}` }), `Zone ${i + 1}: vanaf ${50 + i * 10} %`)))
       : h('div', { className: 'colors' }, from, to),
     only('timer', check('Vloeiend bewegen in plaats van één stap per seconde', model.smooth, (v) => (model.smooth = v))),
     only('heart', check('Mee kloppen met de hartslag', model.pulse, (v) => (model.pulse = v))),
-    only('timer counter tap', h('div', { className: 'cols' }, pick('end', kind === 'timer' ? 'Als de tijd om is' : 'Als het doel gehaald is', ENDINGS), endSeconds)),
+    only('timer counter tap pacer', h('div', { className: 'cols' }, pick('end', kind === 'timer' ? 'Als de tijd om is' : kind === 'pacer' ? 'Als alle banen gelopen zijn' : 'Als het doel gehaald is', ENDINGS), endSeconds)),
     h('div', { className: 'srow phead' }, ['Nr', 'Strip', 'Van led', 'Tot led (leeg = einde)', ''].map((t) => h('span', {}, t))),
     rows,
     h('div', {}, h('button', { type: 'button', onclick: addStrip }, 'Strip toevoegen')),
@@ -760,6 +778,8 @@ function exerciseCard(ex) {
     counter: () => [status, tile('sensor', 'stand', 'Stand'), ...control, press('tel', 'Tel', 'mdi:plus-one', 'blue'), tile('number', 'doel', 'Doel')],
     react: () => [press('reageer', 'Reageer', 'mdi:flash', 'amber')],
     heart: () => [status, tile('sensor', 'zone', 'Zone'), ...control, tile('number', 'hartslag', 'Hartslag')],
+    pacer: () => [status, tile('sensor', 'niveau', 'Niveau'), ...control, tile('sensor', 'banen', 'Banen'), tile('sensor', 'afstand', 'Afstand'),
+      tile('sensor', 'snelheid', 'Snelheid nu'), tile('number', 'tempo', 'Starttempo')],
     tap: () => [status, tile('sensor', 'stand', 'Stand'), ...control, tile('sensor', 'reactietijd', 'Reactietijd'), tile('sensor', 'gemiddelde', 'Gemiddeld'),
       ...ex.strips.map((_, i) => press(`knop_${i + 1}`, `Knop ${i + 1}`, 'mdi:gesture-tap-button', 'blue')), tile('number', 'rondes', 'Rondes')],
   }[ex.kind]();
@@ -970,9 +990,11 @@ function renderExercises() {
     if (!s) return;
     const busy = {
       timer: () => `Nog ${clock(s.remaining)}`, counter: () => `${s.count} van ${ex.goal}`, react: () => 'Reageert', heart: () => `${s.bpm} bpm, zone ${s.zone}`,
+      pacer: () => `Niveau ${s.level}, ${lanes(s.count)}`,
       tap: () => `${s.count} van ${ex.goal}${s.reaction === null ? '' : `, ${s.reaction.toFixed(2)} s`}`,
     }[ex.kind];
-    const rest = ex.kind === 'tap' && s.average !== null ? `Gemiddeld ${s.average.toFixed(2)} s` : 'Stil';
+    const rest = ex.kind === 'tap' && s.average !== null ? `Gemiddeld ${s.average.toFixed(2)} s`
+      : ex.kind === 'pacer' && s.count ? `Laatst: niveau ${s.level}, ${lanes(s.count)}` : 'Stil';
     const cell = $('.progress', row);
     cell.textContent = s.error ?? { idle: () => rest, run: busy, end: () => 'Afgelopen' }[s.phase]();
     cell.classList.toggle('error', !!s.error);

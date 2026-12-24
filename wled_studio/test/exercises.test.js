@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Studio } = require('../lib/studio');
 const { Exercises, packets } = require('../lib/exercises');
-const { DEFAULTS, exerciseFrame, zoneOf } = require('../public/exercise');
+const { DEFAULTS, exerciseFrame, zoneOf, newPacer, movePacer } = require('../public/exercise');
 const { MockWled } = require('./mock-wled');
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -180,4 +180,39 @@ test('reactie komt bovenop een lopende oefening; oefeningen op andere leds lopen
   await until(() => timers.state()[flash].phase === 'idle');
   assert.deepEqual([left, heart].map((x) => timers.state()[x].phase), ['run', 'run']);
   assert.throws(() => timers.command(heart, 'bpm', 'unknown'), /hartslag/);
+});
+
+test('pacer: juiste snelheid, keren en sneller per niveau', () => {
+  const ex = { ...base, kind: 'pacer', meters: 10, speed: 9, stepSpeed: 0.9, stepSeconds: 10, lanes: 0 }; // 2,5 m/s: 4 s per baan
+  const p = newPacer(ex);
+  movePacer(ex, p, 3 + 2);
+  assert.deepEqual([p.lane, p.pos], [0, 0.5]);
+  const brightest = () => {
+    const f = exerciseFrame(ex, 100, { phase: 'run', t: 0, pacer: p });
+    const on = Array.from({ length: 100 }, (_, i) => f[i * 3 + 1]).map((v, i) => (v === 255 ? i : -1)).filter((i) => i >= 0);
+    return [Math.min(...on), Math.max(...on)];
+  };
+  assert.deepEqual(brightest(), [45, 49]);
+  for (let i = 0; i < 80; i++) movePacer(ex, p, 0.05); // kleine stapjes geven hetzelfde resultaat
+  assert.equal(p.lane, 1);
+  assert.ok(Math.abs(p.pos - 0.5) < 1e-6);
+  assert.deepEqual(brightest(), [50, 54]); // op de terugweg zit de staart aan de andere kant
+  movePacer(ex, p, 6.1); // ruim 12 s gelopen: na baan 3 begint niveau 2
+  assert.deepEqual([p.lane, p.level, p.speed], [3, 2, 9.9]);
+  const fixed = { ...ex, stepSpeed: 0, lanes: 2 };
+  assert.equal(movePacer(fixed, newPacer(fixed), 1000).lane, 2);
+});
+
+test('pacer: resultaat blijft staan na stoppen', async (t) => {
+  const { timers, mocks: [mock], ids: [d] } = await setup(t);
+  const { id } = timers.save({ ...base, kind: 'pacer', meters: 1, speed: 25, lanes: 0, strips: [strip(d)] });
+  timers.command(id, 'speed', '12.5');
+  assert.equal(timers.list()[0].speed, 12.5);
+  assert.throws(() => timers.command(id, 'speed', '40'), /tussen 1 en 25/);
+  timers.start(id);
+  await until(() => mock.realtime && timers.state()[id].count >= 2, 6000);
+  timers.stop(id);
+  await until(() => !mock.realtime);
+  const s = timers.state()[id];
+  assert.deepEqual([s.phase, s.level, s.distance], ['idle', 1, s.count]);
 });
