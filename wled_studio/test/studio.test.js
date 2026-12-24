@@ -86,6 +86,8 @@ test('bezet toestel wordt opnieuw geprobeerd; mislukt bewaren geeft een fout', a
   mock.busy = 2;
   const lib = await studio.library(id);
   assert.equal(lib.palettes.at(-1).id, 200);
+  mock.cut = 2;
+  assert.equal((await studio.snapshot(id)).bri, 128);
   mock.save = () => {};
   await assert.rejects(studio.savePreset(id, input('Vol', look(mock.state, 1))), /niet bewaard/);
 });

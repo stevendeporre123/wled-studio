@@ -60,9 +60,11 @@ class Device extends EventEmitter {
       try {
         return JSON.parse(text);
       } catch {
-        throw new Error(path.startsWith('/presets.json')
+        error = new Error(path.startsWith('/presets.json')
           ? `Het presetbestand op ${this.host} is onleesbaar`
-          : `${this.host} geeft geen geldig WLED-antwoord`);
+          : `${this.host} geeft geen geldig WLED-antwoord op ${path} (${text.length} tekens)`);
+        if (body) throw error;
+        // Een drukke ESP breekt een antwoord soms halverwege af; opnieuw lezen kan geen kwaad.
       }
     }
     throw error;

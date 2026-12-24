@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 0.4.1
+
+- Een onvolledig antwoord van een druk WLED-toestel wordt opnieuw gelezen in plaats van een fout te geven.
+
 ## 0.4.0
 
 - Nieuwe oefening: pacer (shuttle run). Een lichtpunt loopt heen en weer op een ingesteld tempo, dat per niveau kan stijgen zoals bij een beeptest.

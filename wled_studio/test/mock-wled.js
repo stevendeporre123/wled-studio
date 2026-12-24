@@ -27,6 +27,7 @@ const newSegment = (id, start, stop) => ({
 class MockWled {
   constructor({ name = 'Mock', mac = 'aabbccddeeff', leds = 60, matrix = null, data = DATA, presets = {}, saveMs = 150 } = {}) {
     Object.assign(this, { matrix, data, presets, saveMs });
+    this.cut = 0; // aantal volgende antwoorden dat halverwege afbreekt
     this.busy = 0; // aantal volgende verzoeken dat 503 krijgt
     this.log = [];
     this.info = {
@@ -170,7 +171,8 @@ class MockWled {
     this.server = http.createServer(async (req, res) => {
       const reply = (body, code = 200) => {
         res.writeHead(code, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(body));
+        const text = JSON.stringify(body);
+        res.end(this.cut > 0 && this.cut-- ? text.slice(0, text.length / 2) : text);
       };
       let body = '';
       for await (const chunk of req) body += chunk;

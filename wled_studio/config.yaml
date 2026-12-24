@@ -1,5 +1,5 @@
 name: WLED Studio
-version: "0.4.0"
+version: "0.4.1"
 slug: wled_studio
 description: Maak, bekijk en bewaar WLED-presets en gebruik ze in Home Assistant
 arch:
