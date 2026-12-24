@@ -95,8 +95,8 @@ class Studio extends EventEmitter {
   }
 
   removeDevice(id) {
-    const timer = this.config.data.timers.find((t) => t.strips.some((s) => s.device === id));
-    if (timer) throw new UserError(`Dit toestel zit nog in de timer "${timer.name}"`);
+    const used = this.config.data.timers.find((t) => t.strips.some((s) => s.device === id));
+    if (used) throw new UserError(`Dit toestel zit nog in de oefening "${used.name}"`);
     this.#conn(id, false).close();
     this.connections.delete(id);
     this.config.data.devices = this.config.data.devices.filter((d) => d.id !== id);

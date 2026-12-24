@@ -28,30 +28,53 @@ Zet je "Live op de strip" uit, dan toont de strip de preset toch heel even bij h
 
 Een afspeellijst toont presets van één toestel na elkaar. Een duur van 0 seconden laat een stap staan. Een preset die in een afspeellijst zit, kun je pas verwijderen als je hem daaruit haalt.
 
-## Timers
+## Oefeningen
 
-Een timer laat strips in een vaste tijd vollopen of leeglopen, bijvoorbeeld links en rechts van een loopbaan. Elke seconde komen er leds bij of gaan er uit. De timer verdeelt zelf het aantal leds over de tijd, ook als je de strip later langer maakt.
+Een oefening neemt strips tijdelijk over, bijvoorbeeld links en rechts van een loopbaan. Daarna tonen ze weer wat ze ervoor deden. Presets veranderen niet, en de helderheid is die van het toestel zelf.
 
-- **Strips**: voeg er een toe per kant. Hangen beide kanten aan één controller, gebruik dan "van led" en "tot led" om ze te verdelen. "Omgekeerd" laat een strip aan de andere kant beginnen.
-- **Kleur**: één kleur, een kleur die met de tijd verandert (bv. van groen naar rood), of een vast verloop over de strip.
-- **Start** terwijl de timer loopt, begint opnieuw. Een andere timer op dezelfde strip neemt het over.
-- De timer verandert de presets niet. Daarna toont de strip weer wat ze ervoor deed. De helderheid is die van het toestel zelf.
+| Soort | Wat doet de strip | Bediening vanuit Home Assistant (naast Start en Stop) |
+| --- | --- | --- |
+| Timer | Loopt vol of leeg in een vaste tijd | `number.wled_timer_<naam>_duur` |
+| Teller | Gaat bij elke tel een stap verder, tot het doel | `button.wled_teller_<naam>_tel`, `number.wled_teller_<naam>_doel` |
+| Reactie | Licht kort op bij een gebeurtenis | `button.wled_reactie_<naam>_reageer` |
+| Hartslagzones | Toont zone 1 tot 5, vanaf 50, 60, 70, 80 en 90 % van de maximale hartslag | `number.wled_hartslag_<naam>_hartslag` |
+| Aan/uit-oefening | Een willekeurige strip gaat aan tot haar knop ingedrukt wordt | `button.wled_aanuit_<naam>_knop_1`, `_knop_2` enzovoort, of `_tik` voor de strip die nu aan is |
 
-**Op je dashboard:** kies **Kaart** naast de timer, kopieer de code en plak ze in Home Assistant bij "Kaart toevoegen", "Handmatig". Je krijgt knoppen voor Start en Reset, de resterende tijd en de duur.
+- **Dashboard:** kies **Kaart** naast de oefening, kopieer de code en plak ze in Home Assistant bij "Kaart toevoegen", "Handmatig".
+- **Strips:** voeg er een toe per kant. Hangen beide kanten aan één controller, verdeel ze dan met "van led" en "tot led". "Omgekeerd" laat een strip aan de andere kant beginnen. Bij een aan/uit-oefening is elke strip een doel met een eigen knop.
+- **Tegelijk:** oefeningen op andere leds lopen naast elkaar. Start je er een op leds die al in gebruik zijn, dan neemt die het over. Een reactie komt bovenop wat er loopt. Loopt er niets, dan is de rest van dat toestel even donker tijdens de reactie.
+- **Start** tijdens een oefening begint opnieuw. Een teller start vanzelf bij de eerste tel.
 
-Elke timer krijgt in Home Assistant een apparaat met `button.wled_timer_<naam>_start`, `button.wled_timer_<naam>_stop` (reset), `number.wled_timer_<naam>_duur` en sensoren voor de resterende tijd en de toestand (Stil, Loopt, Afgelopen). Zo start je hem met een fysieke knop:
+Je koppelt sensoren en knoppen met een automatisering. Een druksensor of touchschakelaar (teller, reactie of aan/uit):
 
 ```yaml
 triggers:
   - trigger: state
-    entity_id: binary_sensor.startknop
+    entity_id: binary_sensor.druksensor_links
     from: "off"
     to: "on"
 actions:
   - action: button.press
     target:
-      entity_id: button.wled_timer_sprint_start
+      entity_id: button.wled_reactie_druksensor_links_reageer
+mode: queued
 ```
+
+Een hartslagsensor:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: sensor.hartslag
+actions:
+  - action: number.set_value
+    target:
+      entity_id: number.wled_hartslag_training_hartslag
+    data:
+      value: "{{ [states('sensor.hartslag') | int(0), 250] | min }}"
+```
+
+De zones zijn een vuistregel om de training te volgen, geen medisch advies. De reactietijd bevat ook de vertraging van je knop en je netwerk.
 
 ## In Home Assistant
 
@@ -75,5 +98,5 @@ Verander je de naam van een preset, dan blijft de entiteit-ID dezelfde. De keuze
 
 - **Geen toestellen gevonden**: zoeken werkt enkel binnen hetzelfde netwerk. Staan de leds in een apart (IoT-)netwerk, vul dan het IP-adres in en laat verkeer van Home Assistant naar dat netwerk toe.
 - **"antwoordt een ander WLED-toestel"**: het IP-adres is veranderd. Kies **Toestel toevoegen**; de app zoekt opnieuw en past het adres aan. Geef het toestel best een vast adres in je router.
-- **De timer loopt, maar de strip toont niets**: zet in WLED bij Config, Sync Interfaces "Receive UDP realtime" aan. Staat WLED in een apart netwerk, laat dan UDP-poort 21324 door.
+- **De oefening loopt, maar de strip toont niets**: zet in WLED bij Config, Sync Interfaces "Receive UDP realtime" aan. Staat WLED in een apart netwerk, laat dan UDP-poort 21324 door.
 - **Geen live beeld**: WLED stuurt het beeld naar één kijker tegelijk. Sluit de live-weergave in WLED zelf.

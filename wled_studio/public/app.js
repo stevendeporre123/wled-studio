@@ -490,7 +490,7 @@ function editPlaylist(device, list, copy = false) {
   const choices = device.presets.filter((p) => isNew || p.id !== list.id).map((p) => [p.id, p.name]);
   if (!choices.length) throw new Error('Maak eerst een paar presets voor dit toestel');
   const name = h('input', { required: true, maxLength: 32, value: copy ? `${list.name} kopie`.slice(0, 32) : list?.name ?? '' });
-  const rows = h('div', { className: 'body', style: 'padding:0' });
+  const rows = h('div', { className: 'rows' });
   const sync = () => [...rows.children].forEach((r, i, all) => {
     $('.nr', r).textContent = i + 1;
     const [up, down, remove] = r.querySelectorAll('button');
@@ -545,11 +545,24 @@ function editPlaylist(device, list, copy = false) {
   if (isNew) name.select();
 }
 
-// ---- timers ----
+// ---- oefeningen ----
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const MODES = [['fill', 'Oplopend: leds komen erbij'], ['drain', 'Aflopend: leds gaan uit']];
-const COLORINGS = [['one', 'Eén kleur'], ['time', 'Verandert met de tijd'], ['place', 'Verloop over de strip']];
-const ENDINGS = [['blink', 'Hele strip knippert'], ['full', 'Hele strip blijft branden'], ['none', 'Meteen terug naar de vorige stand']];
+const COLORINGS = [['one', 'Eén kleur'], ['time', 'Verandert onderweg'], ['place', 'Verloop over de strip']];
+const ENDINGS = [['party', 'Succeslichtjes'], ['blink', 'Hele strip knippert'], ['full', 'Hele strip blijft branden'], ['none', 'Meteen terug naar de vorige stand']];
+const EFFECTS = [['flash', 'Oplichten en uitdoven'], ['wave', 'Golf van begin tot einde'], ['burst', 'Vanuit het midden naar buiten']];
+const HEARTS = [['bar', 'Balk: hoe hoger de zone, hoe langer'], ['whole', 'Hele strip in de kleur van de zone']];
+const EXPLAIN = {
+  timer: 'De strip loopt vol of leeg in een vaste tijd.',
+  counter: 'Elke tel brengt de strip een stap verder, bijvoorbeeld met een touchschakelaar. De eerste tel start de teller vanzelf.',
+  react: 'De strip licht kort op bij een gebeurtenis, bijvoorbeeld van een druksensor. Dat kan ook bovenop een andere oefening.',
+  heart: 'De strip toont in welke zone de hartslag zit. De hartslag komt uit een sensor in Home Assistant.',
+  tap: 'Een willekeurige strip gaat aan. Ze dooft als de bijhorende knop ingedrukt wordt, en dan volgt de volgende. De app meet de reactietijd.',
+};
+/** Begininstellingen die bij een soort passen. */
+const START = {
+  timer: {}, counter: { goal: 20, end: 'party', from: '#ff0000', to: '#00ff00' }, react: { seconds: 1, from: '#ffffff' }, heart: { end: 'none' }, tap: { goal: 10, end: 'party', from: '#0050ff' },
+};
 /** Keuzelijst met tekstwaarden. */
 const choice = (options, value, onChange, label) => {
   const el = h('select', { onchange: () => onChange(el.value) }, options.map(([v, name]) => h('option', { value: v }, name)));
@@ -557,36 +570,62 @@ const choice = (options, value, onChange, label) => {
   el.value = value;
   return el;
 };
-const timerColors = (t) => ramp(t.color === 'one' ? t.from : `linear-gradient(90deg, ${t.from}, ${t.to})`);
+const exerciseColors = (ex) => {
+  if (ex.kind === 'heart') return ramp(`linear-gradient(90deg, ${ZONES.slice(1).join(', ')})`);
+  return ramp(ex.color === 'one' || ['tap', 'react'].includes(ex.kind) ? ex.from : `linear-gradient(90deg, ${ex.from}, ${ex.to})`);
+};
+const summary = (ex) => ({
+  timer: () => `${clock(ex.seconds)}, ${ex.mode === 'fill' ? 'oplopend' : 'aflopend'}`,
+  counter: () => `Tot ${ex.goal}, ${ex.mode === 'fill' ? 'oplopend' : 'aflopend'}`,
+  react: () => EFFECTS.find(([v]) => v === ex.effect)[1],
+  heart: () => `Maximaal ${ex.maxHr} bpm`,
+  tap: () => `${ex.goal} rondes, ${ex.strips.length} ${ex.strips.length === 1 ? 'strip' : 'strips'}`,
+})[ex.kind]();
 
-function editTimer(timer, copy = false) {
+function newExercise() {
   if (!data.devices.length) throw new Error('Voeg eerst een toestel toe');
-  const isNew = !timer || copy;
-  const model = structuredClone(timer ?? {
-    name: '', seconds: 30, mode: 'fill', color: 'time', from: '#00ff00', to: '#ff0000', smooth: false, end: 'blink', endSeconds: 5,
-    strips: data.devices.slice(0, 2).map((d) => ({ device: d.id, start: 0, stop: null, rev: false })),
-  });
+  let kind = 'timer';
+  const buttons = Object.entries(KINDS).map(([id, { label }]) => h('button', {
+    type: 'button', 'aria-pressed': id === kind,
+    onclick: (e) => {
+      kind = id;
+      buttons.forEach((b) => b.setAttribute('aria-pressed', b === e.currentTarget));
+    },
+  }, h('b', {}, label), h('span', {}, EXPLAIN[id])));
+  openForm('#d-small', 'Nieuwe oefening', h('div', { className: 'kinds' }, buttons), { save: 'Verder', onSave: () => editExercise(null, { kind }) });
+}
+
+function editExercise(ex, { copy = false, kind = ex?.kind } = {}) {
+  const isNew = !ex || copy;
+  const whole = (d) => ({ device: d.id, start: 0, stop: null, rev: false });
+  const model = structuredClone(ex ?? { ...DEFAULTS, ...START[kind], kind, name: '', strips: data.devices.slice(0, 2).map(whole) });
   delete model.id;
   delete model.slug;
-  if (copy) model.name = `${timer.name} kopie`.slice(0, 40);
+  if (copy) model.name = `${ex.name} kopie`.slice(0, 40);
 
-  const name = h('input', { required: true, maxLength: 40, value: model.name, placeholder: 'Sprint 30 s' });
-  const seconds = h('input', { type: 'number', min: 1, max: 3600, required: true, value: model.seconds, oninput: () => { model.seconds = Number(seconds.value) || 1; } });
-  const quick = [30, 60].map((s) => h('button', { type: 'button', onclick: () => { seconds.value = model.seconds = s; } }, s === 60 ? '1 min' : `${s} s`));
-  const colorInput = (key, label) => h('label', {}, h('input', { type: 'color', value: model[key], oninput: (e) => { model[key] = e.target.value; } }), h('span', {}, label));
-  const from = colorInput('from', '');
-  const to = colorInput('to', '');
-  const endSeconds = h('input', { type: 'number', min: 1, max: 60, required: true, value: model.endSeconds, oninput: () => { model.endSeconds = Number(endSeconds.value) || 1; } });
-  const endLabel = h('label', {}, 'Hoelang (seconden)', endSeconds);
+  // ---- velden; elk veld toont enkel bij de soorten waarvoor het geldt ----
+  const only = (kinds, el) => (kinds.split(' ').includes(kind) ? el : null);
+  const number = (key, label, min, max, quick = []) => {
+    const input = h('input', { type: 'number', min, max, required: true, value: model[key], oninput: () => { if (input.checkValidity()) model[key] = Number(input.value); } });
+    return h('label', {}, label, h('span', { className: 'quick' }, input,
+      quick.map(([value, text]) => h('button', { type: 'button', onclick: () => { input.value = model[key] = value; } }, text))));
+  };
+  const pick = (key, label, options) => h('label', {}, label, choice(options, model[key], (v) => { model[key] = v; sync(); }));
+  const colorInput = (key) => h('label', {}, h('input', { type: 'color', value: model[key], oninput: (e) => { model[key] = e.target.value; } }), h('span', {}));
+  const name = h('input', { required: true, maxLength: 40, value: model.name, placeholder: { timer: 'Sprint', counter: 'Squats', react: 'Druksensor links', heart: 'Hartslag', tap: 'Reactietest' }[kind] });
+  const from = colorInput('from');
+  const to = colorInput('to');
+  const endSeconds = number('endSeconds', 'Hoelang (seconden)', 1, 60);
+  const bar = kind === 'timer' || kind === 'counter';
   const sync = () => {
-    to.hidden = model.color === 'one';
-    $('span', from).textContent = { one: 'Kleur', time: 'Kleur bij de start', place: 'Kleur aan het begin' }[model.color];
-    $('span', to).textContent = model.color === 'place' ? 'Kleur aan het einde' : 'Kleur op het einde';
-    endLabel.hidden = model.end === 'none';
+    to.hidden = !bar || model.color === 'one';
+    $('span', from).textContent = !bar || model.color === 'one' ? 'Kleur' : model.color === 'time' ? 'Kleur bij de start' : 'Kleur aan het begin';
+    $('span', to).textContent = model.color === 'time' ? 'Kleur op het einde' : 'Kleur aan het einde';
+    endSeconds.hidden = model.end === 'none';
   };
 
   // ---- strips ----
-  const rows = h('div', { className: 'body', style: 'padding:0' });
+  const rows = h('div', { className: 'rows' });
   const drawStrips = () => rows.replaceChildren(...model.strips.map((s, i) => {
     const count = deviceById(s.device)?.info?.count;
     const bound = (key, label, placeholder) => h('input', {
@@ -594,68 +633,107 @@ function editTimer(timer, copy = false) {
       oninput: (e) => { s[key] = e.target.value === '' ? (key === 'stop' ? null : 0) : Number(e.target.value); },
     });
     return h('div', { className: 'srow' },
+      h('span', { className: 'nr' }, i + 1),
       choice(data.devices.map((d) => [d.id, d.name]), s.device, (v) => { s.device = v; drawStrips(); }, 'Toestel'),
       bound('start', 'Van led'), bound('stop', 'Tot led', count ? `einde (${count})` : 'einde'),
       check('Omgekeerd', s.rev, (v) => (s.rev = v)),
       h('button', { type: 'button', disabled: model.strips.length < 2, 'aria-label': 'Strip verwijderen', title: 'Strip verwijderen', onclick: () => { model.strips.splice(i, 1); drawStrips(); } }, '×'));
   }));
+  const lengthOf = (s) => (s.stop ?? deviceById(s.device)?.info?.count ?? 0) - s.start;
   const addStrip = () => {
     if (model.strips.length >= 16) return;
     const free = data.devices.find((d) => !model.strips.some((s) => s.device === d.id));
-    const last = model.strips.at(-1);
-    const end = last.stop ?? deviceById(last.device)?.info?.count ?? 0;
-    // Alle toestellen al in gebruik: deel de laatste strip in twee, bv. links en rechts op één controller.
-    if (!free && end - last.start > 1) {
-      const middle = Math.ceil((last.start + end) / 2);
-      model.strips.push({ ...last, start: middle });
-      last.stop = middle;
-    } else model.strips.push({ device: (free ?? data.devices[0]).id, start: 0, stop: null, rev: false });
+    const longest = model.strips.reduce((a, b) => (lengthOf(b) > lengthOf(a) ? b : a));
+    // Alle toestellen al in gebruik: deel de langste strip in twee, bv. links en rechts op één controller.
+    if (!free && lengthOf(longest) > 1) {
+      const middle = longest.start + Math.ceil(lengthOf(longest) / 2);
+      model.strips.splice(model.strips.indexOf(longest) + 1, 0, { ...longest, start: middle });
+      longest.stop = middle;
+    } else model.strips.push(whole(free ?? data.devices[0]));
     drawStrips();
   };
+  // Een aan/uit-oefening heeft meerdere strips nodig om af te wisselen.
+  if (!ex && kind === 'tap') while (model.strips.length < 4) addStrip();
 
   // ---- voorbeeld in de browser, ook zonder aangesloten strip ----
   const canvas = h('canvas', { className: 'preview', width: 60, height: 1, role: 'img' });
-  canvas.setAttribute('aria-label', 'Voorbeeld van de timer');
-  const time = h('span', { className: 'clock' });
+  canvas.setAttribute('aria-label', 'Voorbeeld van de oefening');
+  const caption = h('span', { className: 'clock' });
   let began = performance.now();
   let frame;
+  let beat = 0;
+  let previous = began;
+  /** Speelt de oefening na en geeft de stand op tijdstip t, of null als ze gedaan is. */
+  const simulate = (t, dt) => {
+    const ending = (after) => (model.end !== 'none' && after < model.endSeconds ? { phase: 'end', t: after, text: 'Afgelopen' } : null);
+    if (kind === 'timer') return t < model.seconds ? { phase: 'run', t, text: clock(Math.ceil(model.seconds - t)) } : ending(t - model.seconds);
+    if (kind === 'counter') {
+      const count = Math.floor(t * 2);
+      return count < model.goal ? { phase: 'run', t, count, text: `${count} van ${model.goal}` } : ending(t - model.goal / 2);
+    }
+    if (kind === 'react') return t < model.seconds + 1 ? { phase: 'run', t, text: 'Gebeurtenis' } : null;
+    if (kind === 'heart') {
+      const bpm = Math.round(model.maxHr * (0.45 + t / 40));
+      beat += (dt * bpm) / 60;
+      return t < 22 ? { phase: 'run', t, bpm, beat, text: `${bpm} bpm, zone ${zoneOf(bpm, model.maxHr)}` } : null;
+    }
+    const round = Math.floor(t);
+    if (round >= Math.min(8, model.goal)) return ending(t - Math.min(8, model.goal));
+    return { phase: 'run', t, target: t % 1 < 0.7 ? (round * 3 + 1) % model.strips.length : null, text: `Ronde ${round + 1}` };
+  };
   const draw = () => {
-    const total = model.seconds + (model.end === 'none' ? 0 : model.endSeconds);
-    let t = (performance.now() - began) / 1000;
-    if (t >= total) { began = performance.now(); t = 0; }
-    const s = model.strips[0];
-    const count = deviceById(s.device)?.info?.count ?? 60;
-    const n = Math.max(1, Math.min(1000, Math.min(s.stop ?? count, count) - s.start));
-    const colors = timerFrame(model, n, t);
-    if (canvas.width !== n) canvas.width = n;
-    const image = new ImageData(n, 1);
-    for (let i = 0; i < n; i++) image.data.set([...colors.subarray(i * 3, i * 3 + 3), 255], i * 4);
+    const now = performance.now();
+    let s = simulate((now - began) / 1000, (now - previous) / 1000);
+    previous = now;
+    if (!s) {
+      began = now;
+      beat = 0;
+      s = simulate(0, 0);
+    }
+    // Bij aan/uit staan alle strips naast elkaar, anders volstaat de eerste.
+    const parts = (kind === 'tap' ? model.strips : [model.strips[0]]).map((strip, i) => exerciseFrame(model, Math.max(1, Math.min(500, lengthOf(strip) || 60)), s, i));
+    const total = parts.reduce((sum, p) => sum + p.length / 3, 0);
+    if (canvas.width !== total) canvas.width = total;
+    const image = new ImageData(total, 1);
+    let at = 0;
+    for (const p of parts) for (let i = 0; i < p.length; i += 3) image.data.set([p[i], p[i + 1], p[i + 2], 255], 4 * at++);
     canvas.getContext('2d').putImageData(image, 0, 0);
-    time.textContent = t < model.seconds ? clock(Math.ceil(model.seconds - t)) : 'Afgelopen';
+    caption.textContent = s.text;
     frame = requestAnimationFrame(draw);
   };
   const jump = (label, at) => h('button', { type: 'button', onclick: () => { began = performance.now() - at() * 1000; } }, label);
+  const length = kind === 'counter' ? () => model.goal / 2 : () => model.seconds;
 
-  openForm('#d-timer', isNew ? 'Nieuwe timer' : `Timer "${timer.name}"`, [
-    h('div', { className: 'preview-box' }, canvas, h('div', { className: 'preview-bar' }, time,
-      jump('Begin', () => 0), jump('Halverwege', () => model.seconds / 2), jump('Einde', () => Math.max(0, model.seconds - 3)),
-      h('span', { className: 'hint' }, 'Voorbeeld van de eerste strip'))),
-    h('div', { className: 'cols' }, h('label', {}, 'Naam', name), h('label', {}, 'Duur (seconden)', h('span', { className: 'quick' }, seconds, quick))),
+  openForm('#d-exercise', isNew ? `Nieuwe oefening: ${KINDS[kind].label.toLowerCase()}` : `${KINDS[kind].label} "${ex.name}"`, [
+    h('div', { className: 'preview-box' }, canvas, h('div', { className: 'preview-bar' }, caption,
+      bar ? [jump('Begin', () => 0), jump('Halverwege', () => length() / 2), jump('Einde', () => Math.max(0, length() - 3))] : null,
+      h('span', { className: 'hint' }, kind === 'tap' ? 'Voorbeeld van alle strips naast elkaar' : 'Voorbeeld van de eerste strip'))),
+    h('p', { className: 'hint' }, EXPLAIN[kind]),
+    h('div', { className: 'cols' }, h('label', {}, 'Naam', name),
+      only('timer', number('seconds', 'Duur (seconden)', 1, 3600, [[30, '30 s'], [60, '1 min']])),
+      only('counter', number('goal', 'Aantal tellen tot het doel', 1, 1000)),
+      only('tap', number('goal', 'Aantal rondes', 1, 1000)),
+      only('react', number('seconds', 'Duur van het effect (seconden)', 1, 60)),
+      only('heart', number('maxHr', 'Maximale hartslag', 100, 230))),
     h('div', { className: 'cols' },
-      h('label', {}, 'Richting', choice(MODES, model.mode, (v) => { model.mode = v; })),
-      h('label', {}, 'Kleur', choice(COLORINGS, model.color, (v) => { model.color = v; sync(); }))),
-    h('div', { className: 'colors' }, from, to),
-    check('Vloeiend bewegen in plaats van één stap per seconde', model.smooth, (v) => (model.smooth = v)),
-    h('div', { className: 'cols' }, h('label', {}, 'Als de tijd om is', choice(ENDINGS, model.end, (v) => { model.end = v; sync(); })), endLabel),
-    h('div', { className: 'srow phead' }, ['Strip', 'Van led', 'Tot led (leeg = einde)', '', ''].map((t) => h('span', {}, t))),
+      only('timer counter', pick('mode', 'Richting', MODES)), only('timer counter', pick('color', 'Kleur', COLORINGS)),
+      only('react', pick('effect', 'Effect', EFFECTS)), only('heart', pick('heart', 'Weergave', HEARTS)),
+      only('tap', number('pause', 'Pauze tussen twee strips (seconden)', 0, 30))),
+    kind === 'heart'
+      ? h('div', { className: 'zones' }, ZONES.slice(1).map((c, i) => h('span', {}, h('i', { style: `background:${c}` }), `Zone ${i + 1}: vanaf ${50 + i * 10} %`)))
+      : h('div', { className: 'colors' }, from, to),
+    only('timer', check('Vloeiend bewegen in plaats van één stap per seconde', model.smooth, (v) => (model.smooth = v))),
+    only('heart', check('Mee kloppen met de hartslag', model.pulse, (v) => (model.pulse = v))),
+    only('timer counter tap', h('div', { className: 'cols' }, pick('end', kind === 'timer' ? 'Als de tijd om is' : 'Als het doel gehaald is', ENDINGS), endSeconds)),
+    h('div', { className: 'srow phead' }, ['Nr', 'Strip', 'Van led', 'Tot led (leeg = einde)', ''].map((t) => h('span', {}, t))),
     rows,
     h('div', {}, h('button', { type: 'button', onclick: addStrip }, 'Strip toevoegen')),
-  ], {
+  ].filter(Boolean), {
     onClose: () => cancelAnimationFrame(frame),
     onSave: async () => {
       model.name = name.value.trim();
-      await (isNew ? api('POST', 'timers', model) : api('PUT', `timers/${timer.id}`, model));
-      toast('Timer opgeslagen');
+      await (isNew ? api('POST', 'exercises', model) : api('PUT', `exercises/${ex.id}`, model));
+      toast('Oefening opgeslagen');
     },
   });
   drawStrips();
@@ -664,55 +742,41 @@ function editTimer(timer, copy = false) {
   if (isNew) name.select();
 }
 
-/** Kant-en-klare dashboardkaart met Start, Reset en duur. */
-function timerCard(timer) {
-  const id = (domain, key) => `${domain}.wled_timer_${timer.slug}_${key}`;
-  const action = (name, entity, extra = '') => `action: perform-action
-      perform_action: ${name}
-      target:
-        entity_id: ${entity}${extra}`;
-  const press = (entity, name, icon, color) => `  - type: tile
-    entity: ${entity}
-    name: ${name}
-    icon: ${icon}
-    color: ${color}
-    hide_state: true
-    vertical: true
-    tap_action:
-      ${action('button.press', entity)}
-    icon_tap_action:
-      ${action('button.press', entity)}`;
-  const preset = (name, value) => `      - type: button
-        name: ${name}
-        tap_action:
-          ${action('number.set_value', id('number', 'duur'), `\n      data:\n        value: ${value}`).replaceAll('\n', '\n    ')}`;
-  return `type: grid
-title: ${JSON.stringify(timer.name)}
-columns: 2
-square: false
-cards:
-  - type: tile
-    entity: ${id('sensor', 'toestand')}
-    name: Toestand
-  - type: tile
-    entity: ${id('sensor', 'resterend')}
-    name: Resterend
-${press(id('button', 'start'), 'Start', 'mdi:play', 'green')}
-${press(id('button', 'stop'), 'Reset', 'mdi:restart', 'red')}
-  - type: tile
-    entity: ${id('number', 'duur')}
-    name: Duur
-  - type: horizontal-stack
-    cards:
-${preset('30 s', 30)}
-${preset('1 min', 60)}
-`;
+/** Kant-en-klare dashboardkaart met de knoppen en standen van een oefening. */
+function exerciseCard(ex) {
+  const id = (domain, key) => `${domain}.wled_${KINDS[ex.kind].word}_${ex.slug}_${key}`;
+  const act = (action, entity, data) => ({ action: 'perform-action', perform_action: action, target: { entity_id: entity }, ...(data && { data }) });
+  const tile = (domain, key, name) => ({ type: 'tile', entity: id(domain, key), name });
+  const press = (key, name, icon, color) => {
+    const action = act('button.press', id('button', key));
+    return { ...tile('button', key, name), icon, color, hide_state: true, vertical: true, tap_action: action, icon_tap_action: action };
+  };
+  const setter = (key, name, value) => ({ type: 'button', name, tap_action: act('number.set_value', id('number', key), { value }) });
+  const control = [press('start', 'Start', 'mdi:play', 'green'), press('stop', 'Reset', 'mdi:restart', 'red')];
+  const status = tile('sensor', 'toestand', 'Toestand');
+  const cards = {
+    timer: () => [status, tile('sensor', 'resterend', 'Resterend'), ...control, tile('number', 'duur', 'Duur'),
+      { type: 'horizontal-stack', cards: [setter('duur', '30 s', 30), setter('duur', '1 min', 60)] }],
+    counter: () => [status, tile('sensor', 'stand', 'Stand'), ...control, press('tel', 'Tel', 'mdi:plus-one', 'blue'), tile('number', 'doel', 'Doel')],
+    react: () => [press('reageer', 'Reageer', 'mdi:flash', 'amber')],
+    heart: () => [status, tile('sensor', 'zone', 'Zone'), ...control, tile('number', 'hartslag', 'Hartslag')],
+    tap: () => [status, tile('sensor', 'stand', 'Stand'), ...control, tile('sensor', 'reactietijd', 'Reactietijd'), tile('sensor', 'gemiddelde', 'Gemiddeld'),
+      ...ex.strips.map((_, i) => press(`knop_${i + 1}`, `Knop ${i + 1}`, 'mdi:gesture-tap-button', 'blue')), tile('number', 'rondes', 'Rondes')],
+  }[ex.kind]();
+  return { type: 'grid', title: ex.name, columns: ex.kind === 'react' ? 1 : 2, square: false, cards };
 }
 
-function showCard(timer) {
-  const code = h('textarea', { readOnly: true, rows: 14, value: timerCard(timer), spellcheck: false, 'aria-label': 'Code van de kaart' });
-  openForm('#d-timer', `Dashboardkaart voor "${timer.name}"`, [
-    h('p', {}, 'Een kaart met Start, Reset, de resterende tijd en de duur. Kopieer de code, bewerk je dashboard in Home Assistant, kies "Kaart toevoegen", dan "Handmatig", en plak ze daar.'),
+/** Zet een eenvoudig object om naar YAML; tekst gaat tussen aanhalingstekens als ze anders verkeerd gelezen kan worden. */
+function yaml(value, indent = '') {
+  if (Array.isArray(value)) return value.map((v) => `${indent}- ${yaml(v, `${indent}  `).trimStart()}`).join('');
+  if (typeof value !== 'object') return `${indent}${/^[a-z][\w.:-]*$/i.test(value) && !/^(on|off|yes|no|true|false|null|y|n)$/i.test(value) ? value : JSON.stringify(value)}\n`;
+  return Object.entries(value).map(([k, v]) => `${indent}${k}:${typeof v === 'object' ? `\n${yaml(v, `${indent}  `)}` : ` ${yaml(v)}`}`).join('');
+}
+
+function showCard(ex) {
+  const code = h('textarea', { readOnly: true, rows: 14, value: yaml(exerciseCard(ex)), spellcheck: false, 'aria-label': 'Code van de kaart' });
+  openForm('#d-exercise', `Dashboardkaart voor "${ex.name}"`, [
+    h('p', {}, 'Een kaart met de knoppen en standen van deze oefening. Kopieer de code, bewerk je dashboard in Home Assistant, kies "Kaart toevoegen", dan "Handmatig", en plak ze daar.'),
     code,
   ], {
     save: 'Kopieer code',
@@ -781,7 +845,7 @@ const text = (fn) => (row, type, r) => (type === 'display' ? document.createText
 const node = (fn) => (row, type, r) => (type === 'display' ? fn(r) : '');
 const acts = (...buttons) => h('div', { className: 'acts' }, buttons);
 const btn = (label, onclick, className = '') => h('button', { type: 'button', className, onclick: run(onclick) }, label);
-const KINDS = { preset: 'Preset', playlist: 'Afspeellijst', api: 'WLED-commando' };
+const PRESET_KINDS = { preset: 'Preset', playlist: 'Afspeellijst', api: 'WLED-commando' };
 
 const tables = {};
 function makeTable(id, empty, columns, order) {
@@ -811,7 +875,7 @@ function initTables() {
     { title: 'Kleuren', orderable: false, render: node(ramps) },
     { title: 'Naam', render: text((r) => r.preset.name) },
     { title: 'Toestel', render: text((r) => r.device.name) },
-    { title: 'Soort', render: text((r) => KINDS[r.preset.type]) },
+    { title: 'Soort', render: text((r) => PRESET_KINDS[r.preset.type]) },
     { title: 'Effect', render: text(describe) },
     { title: '', orderable: false, render: node(({ device, preset }) => {
       const url = `devices/${device.id}/presets/${preset.id}`;
@@ -822,17 +886,20 @@ function initTables() {
         btn('Verwijder', () => confirmDelete(`"${preset.name}" op ${device.name}`, url), 'danger'));
     }) },
   ], [[2, 'asc'], [1, 'asc']]);
-  makeTable('timers', 'Nog geen timers. Maak er een met "Nieuwe timer".', [
-    { title: 'Kleuren', orderable: false, render: node(({ timer }) => timerColors(timer)) },
-    { title: 'Naam', render: text((r) => r.timer.name) },
-    { title: 'Duur', render: (d, type, { timer }) => (type === 'display' ? clock(timer.seconds) : timer.seconds) },
-    { title: 'Richting', render: text((r) => (r.timer.mode === 'fill' ? 'Oplopend' : 'Aflopend')) },
+  makeTable('exercises', 'Nog geen oefeningen. Maak er een met "Nieuwe oefening".', [
+    { title: 'Kleuren', orderable: false, render: node(({ ex }) => exerciseColors(ex)) },
+    { title: 'Naam', render: text((r) => r.ex.name) },
+    { title: 'Soort', render: text((r) => KINDS[r.ex.kind].label) },
+    { title: 'Instelling', render: text((r) => summary(r.ex)) },
     { title: 'Toestand', orderable: false, render: node(() => h('span', { className: 'progress' })) },
-    { title: '', orderable: false, render: node(({ timer }) => acts(
-      btn('Start', () => api('POST', `timers/${timer.id}/start`), 'primary'),
-      btn('Reset', () => api('POST', `timers/${timer.id}/stop`), 'stop'),
-      btn('Kaart', () => showCard(timer)), btn('Bewerk', () => editTimer(timer)), btn('Kopieer', () => editTimer(timer, true)),
-      btn('Verwijder', () => confirmDelete(`Timer "${timer.name}"`, `timers/${timer.id}`), 'danger'))) },
+    { title: '', orderable: false, render: node(({ ex }) => {
+      const send = (label, command, className) => btn(label, () => api('POST', `exercises/${ex.id}/${command}`, {}), className);
+      return acts(
+        ex.kind === 'react' ? send('Reageer', 'trigger', 'primary') : [send('Start', 'start', 'primary'), send('Reset', 'stop', 'stop')],
+        ex.kind === 'counter' ? send('Tel', 'count') : null, ex.kind === 'tap' ? send('Tik', 'hit') : null,
+        btn('Kaart', () => showCard(ex)), btn('Bewerk', () => editExercise(ex)), btn('Kopieer', () => editExercise(ex, { copy: true })),
+        btn('Verwijder', () => confirmDelete(`Oefening "${ex.name}"`, `exercises/${ex.id}`), 'danger'));
+    }) },
   ], [[1, 'asc']]);
   makeTable('devices', 'Nog geen toestellen. Kies "Toestel toevoegen".', [
     { title: 'Naam', render: text((r) => r.device.name) },
@@ -894,17 +961,24 @@ function renderState() {
   for (const d of online()) if (!libraries.has(d.id)) library(d.id).catch?.(() => {});
 }
 
-function renderTimers() {
-  tables.timers.rows().every(function () {
+function renderExercises() {
+  tables.exercises.rows().every(function () {
     const row = this.node();
     if (!row) return;
-    const s = data.timerState[this.data().timer.id];
+    const { ex } = this.data();
+    const s = data.exerciseState[ex.id];
     if (!s) return;
+    const busy = {
+      timer: () => `Nog ${clock(s.remaining)}`, counter: () => `${s.count} van ${ex.goal}`, react: () => 'Reageert', heart: () => `${s.bpm} bpm, zone ${s.zone}`,
+      tap: () => `${s.count} van ${ex.goal}${s.reaction === null ? '' : `, ${s.reaction.toFixed(2)} s`}`,
+    }[ex.kind];
+    const rest = ex.kind === 'tap' && s.average !== null ? `Gemiddeld ${s.average.toFixed(2)} s` : 'Stil';
     const cell = $('.progress', row);
-    cell.textContent = s.error ?? { idle: 'Stil', run: `Nog ${clock(s.remaining)}`, end: 'Afgelopen' }[s.phase];
+    cell.textContent = s.error ?? { idle: () => rest, run: busy, end: () => 'Afgelopen' }[s.phase]();
     cell.classList.toggle('error', !!s.error);
     row.classList.toggle('active', s.phase !== 'idle');
-    $('.stop', row).disabled = s.phase === 'idle';
+    const stop = $('.stop', row);
+    if (stop) stop.disabled = s.phase === 'idle';
   });
 }
 
@@ -938,8 +1012,8 @@ function renderData() {
   filter.value = data.devices.some((d) => d.id === chosen) ? chosen : '';
   filter.hidden = data.devices.length < 2;
   tables.devices.clear().rows.add(data.devices.map((device) => ({ key: `d-${device.id}`, device }))).draw(false);
-  tables.timers.clear().rows.add(data.timers.map((timer) => ({ key: `t-${timer.id}`, timer }))).draw(false);
-  renderTimers();
+  tables.exercises.clear().rows.add(data.exercises.map((ex) => ({ key: `e-${ex.id}`, ex }))).draw(false);
+  renderExercises();
   renderPresets();
 }
 
@@ -960,9 +1034,9 @@ function connect() {
     if (msg.type === 'error') throw new Error(msg.message);
     if (msg.type === 'data') return load();
     if (!data) return;
-    if (msg.type === 'timers') {
-      data.timerState = msg.state;
-      return renderTimers();
+    if (msg.type === 'exercises') {
+      data.exerciseState = msg.state;
+      return renderExercises();
     }
     Object.assign(data, msg.type === 'state' ? { state: msg.state } : { status: msg.status });
     if (msg.type === 'state') renderState();
@@ -981,7 +1055,7 @@ $('#tabs').addEventListener('click', (e) => e.target.dataset.tab && showTab(e.ta
 $('#filter').onchange = renderPresets;
 $('#new-preset').onclick = run(() => chooseDevice('Nieuwe preset', (d) => editPreset(d)));
 $('#new-playlist').onclick = run(() => chooseDevice('Nieuwe afspeellijst', (d) => editPlaylist(d)));
-$('#new-timer').onclick = run(() => editTimer());
+$('#new-exercise').onclick = run(newExercise);
 $('#new-device').onclick = addDevice;
 $('#all-off').onclick = run(() => api('POST', 'off'));
 

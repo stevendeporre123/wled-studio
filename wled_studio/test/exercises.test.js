@@ -5,12 +5,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Studio } = require('../lib/studio');
-const { Timers, packets } = require('../lib/timers');
-const { timerFrame } = require('../public/timer');
+const { Exercises, packets } = require('../lib/exercises');
+const { DEFAULTS, exerciseFrame, zoneOf } = require('../public/exercise');
 const { MockWled } = require('./mock-wled');
 
 const quiet = { info() {}, warn() {}, error() {} };
-const base = { name: 'Sprint', seconds: 30, mode: 'fill', color: 'time', from: '#00ff00', to: '#ff0000', smooth: false, end: 'blink', endSeconds: 1 };
+const base = { ...DEFAULTS, name: 'Sprint', seconds: 30, mode: 'fill', color: 'time', from: '#00ff00', to: '#ff0000', smooth: false, end: 'blink', endSeconds: 1 };
+const timerFrame = (ex, n, t) => exerciseFrame(ex, n, t < ex.seconds ? { phase: 'run', t } : { phase: 'end', t: t - ex.seconds });
 const lit = (frame) => {
   let n = 0;
   for (let i = 0; i < frame.length; i += 3) if (frame[i] || frame[i + 1] || frame[i + 2]) n++;
@@ -48,7 +49,7 @@ test('lange strips gaan in meerdere pakketten', () => {
 async function setup(t, count = 1) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wled-'));
   const studio = new Studio({ dataDir: dir, log: quiet, retryMs: 100 });
-  const timers = new Timers(studio, quiet);
+  const timers = new Exercises(studio, quiet);
   const mocks = [];
   for (let i = 0; i < count; i++) {
     const mock = await new MockWled({ mac: `aabbccddee0${i}`, name: `Strip ${i}` }).listen();
@@ -97,7 +98,7 @@ test('tweede timer neemt de strip over; dubbele naam en toestel in gebruik worde
   const a = timers.save({ ...base, strips: [strip(d)] }).id;
   assert.throws(() => timers.save({ ...base, name: 'sprint', strips: [strip(d)] }), /bestaat al/);
   const b = timers.save({ ...base, name: 'Minuut', seconds: 60, mode: 'drain', strips: [strip(d)] }).id;
-  assert.throws(() => studio.removeDevice(d), /timer "Sprint"/);
+  assert.throws(() => studio.removeDevice(d), /oefening "Sprint"/);
   timers.save({ ...base, name: 'Lange minuut', seconds: 60, mode: 'drain', strips: [strip(d)] }, b);
   assert.equal(timers.list()[1].slug, 'minuut'); // hernoemen laat de entiteit-ID's ongemoeid
   timers.start(a);
@@ -106,7 +107,7 @@ test('tweede timer neemt de strip over; dubbele naam en toestel in gebruik worde
   await until(() => mock.realtime && lit(mock.realtime) === 60);
   timers.setSeconds(b, 45);
   assert.equal(timers.list()[1].seconds, 45);
-  assert.throws(() => timers.setSeconds(b, 0), /1 tot 3600/);
+  assert.throws(() => timers.setSeconds(b, 0), /1 en 3600/);
 });
 
 test('meldt het als WLED geen realtime-data aanneemt', async (t) => {
@@ -116,4 +117,67 @@ test('meldt het als WLED geen realtime-data aanneemt', async (t) => {
   timers.start(id);
   await until(() => timers.state()[id].error);
   assert.match(timers.state()[id].error, /Receive UDP realtime/);
+});
+
+test('beeld: teller, hartslagzones en reactie', () => {
+  const counter = { ...base, kind: 'counter', goal: 20, color: 'one' };
+  assert.deepEqual([0, 1, 10].map((count) => lit(exerciseFrame(counter, 60, { phase: 'run', t: 0, count }))), [1, 3, 30]);
+  assert.deepEqual([0, 94, 95, 114, 133, 152, 171, 200].map((b) => zoneOf(b, 190)), [0, 0, 1, 2, 3, 4, 5, 5]);
+  const heart = { ...base, kind: 'heart', maxHr: 200, pulse: false };
+  const bar = exerciseFrame(heart, 50, { phase: 'run', t: 0, bpm: 150, beat: 0 });
+  assert.equal(lit(bar), 30);
+  assert.deepEqual([...bar.slice(29 * 3, 30 * 3)], [0, 255, 0]);
+  const react = { ...base, kind: 'react', seconds: 1 };
+  assert.deepEqual(['flash', 'burst'].map((effect) => lit(exerciseFrame({ ...react, effect }, 60, { phase: 'run', t: 0.25 }))), [60, 30]);
+});
+
+test('teller start bij de eerste tel en viert het doel', async (t) => {
+  const { timers, mocks: [mock], ids: [d] } = await setup(t);
+  const { id } = timers.save({ ...base, kind: 'counter', goal: 3, end: 'party', strips: [strip(d)] });
+  timers.command(id, 'count');
+  assert.deepEqual([timers.state()[id].phase, timers.state()[id].count], ['run', 1]);
+  await until(() => mock.realtime && lit(mock.realtime) === 20);
+  timers.command(id, 'count');
+  timers.command(id, 'count', 'PRESS');
+  timers.command(id, 'count'); // te veel tellen verandert niets
+  assert.deepEqual([timers.state()[id].phase, timers.state()[id].count], ['end', 3]);
+  await until(() => !mock.realtime);
+  assert.equal(timers.state()[id].phase, 'idle');
+  assert.throws(() => timers.command(id, 'bpm', 100), /Onbekende opdracht/);
+});
+
+test('aan/uit: enkel de juiste knop telt, met reactietijd', async (t) => {
+  const { timers, mocks: [mock], ids: [d] } = await setup(t);
+  const { id } = timers.save({ ...base, kind: 'tap', goal: 2, pause: 0, end: 'none', strips: [strip(d, { stop: 20 }), strip(d, { start: 20 })] });
+  timers.start(id);
+  const first = timers.state()[id].target;
+  await until(() => mock.realtime && lit(mock.realtime) === (first ? 40 : 20));
+  timers.command(id, 'hit', String(2 - first)); // de andere strip
+  assert.equal(timers.state()[id].count, 0);
+  timers.command(id, 'hit', String(first + 1));
+  assert.equal(timers.state()[id].count, 1);
+  timers.command(id, 'hit', 'PRESS'); // nog geen strip aan
+  assert.equal(timers.state()[id].count, 1);
+  await until(() => timers.state()[id].target === 1 - first);
+  timers.command(id, 'hit', 'PRESS');
+  await until(() => timers.state()[id].phase === 'idle' && !mock.realtime);
+  assert.ok(timers.state()[id].average > 0 && timers.state()[id].average < 1);
+});
+
+test('reactie komt bovenop een lopende oefening; oefeningen op andere leds lopen naast elkaar', async (t) => {
+  const { timers, mocks: [mock], ids: [d] } = await setup(t);
+  const left = timers.save({ ...base, mode: 'drain', color: 'one', strips: [strip(d, { stop: 30 })] }).id;
+  const heart = timers.save({ ...base, name: 'Hart', kind: 'heart', heart: 'whole', maxHr: 200, pulse: false, strips: [strip(d, { start: 30 })] }).id;
+  const flash = timers.save({ ...base, name: 'Stap', kind: 'react', from: '#0000ff', seconds: 1, strips: [strip(d, { stop: 10 })] }).id;
+  timers.command(heart, 'bpm', '185');
+  timers.start(left);
+  timers.start(heart);
+  const at = (i) => [...mock.realtime.subarray(i * 3, i * 3 + 3)];
+  await until(() => mock.realtime && at(20)[1] === 255 && at(40)[0] === 255);
+  timers.command(flash, 'trigger', 'PRESS');
+  await until(() => at(5)[2] > 100);
+  assert.deepEqual([at(20), at(40)], [[0, 255, 0], [255, 0, 0]]);
+  await until(() => timers.state()[flash].phase === 'idle');
+  assert.deepEqual([left, heart].map((x) => timers.state()[x].phase), ['run', 'run']);
+  assert.throws(() => timers.command(heart, 'bpm', 'unknown'), /hartslag/);
 });

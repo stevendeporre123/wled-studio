@@ -1,5 +1,12 @@
 # Wijzigingen
 
+## 0.3.0
+
+- Timers heten nu **Oefeningen**, met vier nieuwe soorten: teller, reactie op een gebeurtenis, hartslagzones en aan/uit-oefening met reactietijd.
+- Oefeningen op verschillende leds kunnen naast elkaar lopen, en een reactie kan bovenop een andere oefening komen.
+- Nieuw einde: succeslichtjes.
+- Bestaande timers en hun entiteiten blijven werken.
+
 ## 0.2.1
 
 - Timers: de knop "Kaart" geeft een kant-en-klare dashboardkaart met Start, Reset, resterende tijd en duur.

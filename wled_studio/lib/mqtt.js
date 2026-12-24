@@ -2,6 +2,7 @@
 const mqtt = require('mqtt');
 const { OFF_NAME } = require('./studio');
 const { slug } = require('./slug');
+const { KINDS } = require('../public/exercise');
 
 const BASE = 'wled_studio';
 const DISCOVERY = 'homeassistant';
@@ -18,11 +19,11 @@ function optionNames(presets) {
 
 const PHASES = { idle: 'Stil', run: 'Loopt', end: 'Afgelopen' };
 
-/** Maakt timers bedienbaar en presets als scenes en als keuzelijst beschikbaar in Home Assistant (MQTT discovery). */
+/** Maakt oefeningen bedienbaar en presets als scenes en als keuzelijst beschikbaar in Home Assistant (MQTT discovery). */
 class HaMqtt {
-  constructor(studio, timers, options, version, log = console) {
+  constructor(studio, exercises, options, version, log = console) {
     this.studio = studio;
-    this.timers = timers;
+    this.exercises = exercises;
     this.version = version;
     this.log = log;
     this.connected = false;
@@ -48,7 +49,7 @@ class HaMqtt {
         this.log.warn(`MQTT-commando op ${topic} genegeerd: ${err.message}`);
       }
     });
-    for (const source of [studio, timers]) {
+    for (const source of [studio, exercises]) {
       source.on('data', () => this.publishAll());
       source.on('state', () => this.publishState());
     }
@@ -81,11 +82,7 @@ class HaMqtt {
       return;
     }
     const [, id, kind, pid] = topic.split('/');
-    if (id === 'timer') {
-      if (pid === 'start') return this.timers.start(kind);
-      if (pid === 'stop') return this.timers.stop(kind);
-      return this.timers.setSeconds(kind, Number(payload));
-    }
+    if (id === 'timer') return this.exercises.command(kind, pid, payload);
     if (kind === 'preset') return this.studio.activate(id, Number(pid));
     if (payload === OFF_NAME) return this.studio.setLight(id, { on: false });
     const device = this.studio.devices().find((d) => d.id === id);
@@ -123,36 +120,48 @@ class HaMqtt {
     });
   }
 
-  #timerEntities() {
-    return this.timers.list().flatMap((t) => {
-      const base = `${BASE}/timer/${t.id}`;
+  #exerciseEntities() {
+    return this.exercises.list().flatMap((ex) => {
+      const { word } = KINDS[ex.kind];
+      const base = `${BASE}/timer/${ex.id}`;
       const entity = (domain, key, cfg) => ({
-        topic: `${DISCOVERY}/${domain}/${BASE}/timer_${t.id}_${key}/config`,
+        topic: `${DISCOVERY}/${domain}/${BASE}/timer_${ex.id}_${key}/config`,
         config: {
-          ...cfg, unique_id: `${BASE}_timer_${t.id}_${key}`, default_entity_id: `${domain}.wled_timer_${t.slug}_${key}`,
+          ...cfg, unique_id: `${BASE}_timer_${ex.id}_${key}`, default_entity_id: `${domain}.wled_${word}_${ex.slug}_${key}`,
           availability_topic: AVAILABILITY,
-          device: { identifiers: [`${BASE}_timer_${t.id}`], name: `WLED timer ${t.name}`, manufacturer: 'WLED Studio', model: 'Timer' },
+          device: { identifiers: [`${BASE}_timer_${ex.id}`], name: `WLED ${word} ${ex.name}`, manufacturer: 'WLED Studio', model: KINDS[ex.kind].label },
           origin: { name: 'WLED Studio', sw_version: this.version },
         },
       });
+      const button = (key, name, icon, command = key) => entity('button', key, { name, icon, command_topic: `${base}/${command}/set` });
+      const seconds = { unit_of_measurement: 's', device_class: 'duration' };
+      const number = (key, name, icon, topic, min, max, extra) =>
+        entity('number', key, { name, icon, min, max, step: 1, mode: 'box', command_topic: `${base}/${topic}/set`, state_topic: `${base}/${topic}`, ...extra });
+      const sensor = (key, name, icon, topic, extra) => entity('sensor', key, { name, icon, state_topic: `${base}/${topic}`, ...extra });
+      if (ex.kind === 'react') return [button('reageer', 'Reageer', 'mdi:flash', 'trigger')];
+      const kind = {
+        timer: () => [number('duur', 'Duur', 'mdi:timer-cog-outline', 'seconds', 1, 3600, seconds), sensor('resterend', 'Resterend', 'mdi:timer-sand', 'remaining', seconds)],
+        counter: () => [button('tel', 'Tel', 'mdi:plus-one', 'count'), number('doel', 'Doel', 'mdi:flag-checkered', 'goal', 1, 1000), sensor('stand', 'Stand', 'mdi:counter', 'count')],
+        heart: () => [
+          number('hartslag', 'Hartslag', 'mdi:heart-pulse', 'bpm', 0, 250, { unit_of_measurement: 'bpm' }), sensor('zone', 'Zone', 'mdi:heart-flash', 'zone')],
+        tap: () => [
+          button('tik', 'Tik', 'mdi:gesture-tap', 'hit'),
+          ...ex.strips.map((_, i) => entity('button', `knop_${i + 1}`, { name: `Knop ${i + 1}`, icon: 'mdi:gesture-tap-button', command_topic: `${base}/hit/set`, payload_press: String(i + 1) })),
+          number('rondes', 'Rondes', 'mdi:flag-checkered', 'goal', 1, 1000), sensor('stand', 'Stand', 'mdi:counter', 'count'),
+          sensor('reactietijd', 'Reactietijd', 'mdi:timer-outline', 'reaction', { ...seconds, suggested_display_precision: 2 }),
+          sensor('gemiddelde', 'Gemiddelde reactietijd', 'mdi:chart-bell-curve', 'average', { ...seconds, suggested_display_precision: 2 }),
+        ],
+      }[ex.kind]();
       return [
-        entity('button', 'start', { name: 'Start', icon: 'mdi:timer-play-outline', command_topic: `${base}/start/set` }),
-        entity('button', 'stop', { name: 'Stop en reset', icon: 'mdi:timer-stop-outline', command_topic: `${base}/stop/set` }),
-        entity('number', 'duur', {
-          name: 'Duur', icon: 'mdi:timer-cog-outline', min: 1, max: 3600, step: 1, mode: 'box', unit_of_measurement: 's', device_class: 'duration',
-          command_topic: `${base}/seconds/set`, state_topic: `${base}/seconds`,
-        }),
-        entity('sensor', 'resterend', {
-          name: 'Resterend', icon: 'mdi:timer-sand', unit_of_measurement: 's', device_class: 'duration', state_topic: `${base}/remaining`,
-        }),
-        entity('sensor', 'toestand', { name: 'Toestand', icon: 'mdi:timer-outline', device_class: 'enum', options: Object.values(PHASES), state_topic: `${base}/phase` }),
+        button('start', 'Start', 'mdi:timer-play-outline'), button('stop', 'Stop en reset', 'mdi:timer-stop-outline'), ...kind,
+        sensor('toestand', 'Toestand', 'mdi:list-status', 'phase', { device_class: 'enum', options: Object.values(PHASES) }),
       ];
     });
   }
 
   publishAll() {
     if (!this.connected) return;
-    const entities = [...this.#entities(), ...this.#timerEntities()];
+    const entities = [...this.#entities(), ...this.#exerciseEntities()];
     const topics = entities.map((e) => e.topic);
     const runtime = this.studio.runtime;
     // Verwijderde entiteiten telkens opnieuw wissen: Home Assistant of de broker kan bij het verwijderen offline geweest zijn.
@@ -179,11 +188,15 @@ class HaMqtt {
       put(`${BASE}/${d.id}/status`, s?.online ? 'online' : 'offline');
       if (s?.online) put(`${BASE}/${d.id}/active/state`, s.on ? optionNames(d.presets).get(s.active) ?? 'None' : OFF_NAME);
     }
-    const timers = this.timers.state();
-    for (const t of this.timers.list()) {
-      put(`${BASE}/timer/${t.id}/seconds`, String(t.seconds));
-      put(`${BASE}/timer/${t.id}/remaining`, String(timers[t.id].remaining));
-      put(`${BASE}/timer/${t.id}/phase`, PHASES[timers[t.id].phase]);
+    const progress = this.exercises.state();
+    for (const ex of this.exercises.list()) {
+      const p = progress[ex.id];
+      const values = {
+        timer: { seconds: ex.seconds, remaining: p.remaining }, counter: { goal: ex.goal, count: p.count }, react: {}, heart: { bpm: p.bpm, zone: p.zone },
+        tap: { goal: ex.goal, count: p.count, reaction: p.reaction?.toFixed(3) ?? 'None', average: p.average?.toFixed(3) ?? 'None' },
+      }[ex.kind];
+      if (ex.kind !== 'react') values.phase = PHASES[p.phase];
+      for (const [topic, value] of Object.entries(values)) put(`${BASE}/timer/${ex.id}/${topic}`, String(value));
     }
   }
 

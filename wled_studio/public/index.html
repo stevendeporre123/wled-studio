@@ -17,7 +17,7 @@
   </header>
   <nav id="tabs" role="tablist">
     <button role="tab" data-tab="presets">Presets</button>
-    <button role="tab" data-tab="timers">Timers</button>
+    <button role="tab" data-tab="exercises">Oefeningen</button>
     <button role="tab" data-tab="devices">Toestellen</button>
   </nav>
   <main>
@@ -32,10 +32,10 @@
       </div>
       <table id="t-presets" class="display"></table>
     </section>
-    <section data-panel="timers">
-      <div class="bar"><h2>Timers</h2><button class="primary" id="new-timer">Nieuwe timer</button></div>
-      <p class="hint">Een timer vult of leegt de strips in een vaste tijd. Daarna tonen ze weer wat ze ervoor deden.</p>
-      <table id="t-timers" class="display"></table>
+    <section data-panel="exercises">
+      <div class="bar"><h2>Oefeningen</h2><button class="primary" id="new-exercise">Nieuwe oefening</button></div>
+      <p class="hint">Een oefening neemt de strips tijdelijk over. Daarna tonen ze weer wat ze ervoor deden.</p>
+      <table id="t-exercises" class="display"></table>
     </section>
     <section data-panel="devices">
       <div class="bar"><h2>Toestellen</h2><button class="primary" id="new-device">Toestel toevoegen</button></div>
@@ -46,13 +46,13 @@
 
   <dialog id="d-preset" class="wide"><form method="dialog"></form></dialog>
   <dialog id="d-playlist" class="wide"><form method="dialog"></form></dialog>
-  <dialog id="d-timer" class="wide"><form method="dialog"></form></dialog>
+  <dialog id="d-exercise" class="wide"><form method="dialog"></form></dialog>
   <dialog id="d-small"><form method="dialog"></form></dialog>
   <div id="toast" role="status" hidden></div>
 
   <script src="vendor/dataTables.js?v=__VERSION__"></script>
   <script src="vendor/dataTables.dt.js?v=__VERSION__"></script>
-  <script src="timer.js?v=__VERSION__"></script>
+  <script src="exercise.js?v=__VERSION__"></script>
   <script src="app.js?v=__VERSION__"></script>
 </body>
 </html>
